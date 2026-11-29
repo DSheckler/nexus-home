@@ -44,6 +44,11 @@ Runs entirely on Cloudflare's free tier. Built for Sweden (SMHI warnings, SE1–
   Small 3.1, dentro de la cuota gratuita). «Oye NEXUS, ¿cuánto llevamos en el súper?».
 - **Recetas desde un enlace o una foto**: se abren paso a paso en el modo cocina de la tablet, traducidas al
   español si vienen en sueco o inglés. Las páginas con datos de receta (schema.org) no gastan IA.
+- **Micrófono nativo** (app Android 2.0): «Oye NEXUS» escucha con el AudioRecord de Android en vez del micrófono del WebView.
+  En la Tab A el servicio de audio del sistema se cae de vez en cuando y, con el del WebView (AAudio), eso cerraba la app;
+  ahora el micrófono se vuelve a abrir solo. Consejo para paneles de pared: si NEXUS es la única pantalla de inicio
+  (`adb shell pm disable-user --user 0 com.sec.android.app.launcher`), Android no vuelve a preguntar cuál usar
+  tras cada actualización. Para deshacerlo: `adb shell pm enable com.sec.android.app.launcher`.
 - **Control de la tele** (app Android 1.8): la tablet manda órdenes a una TV Box Android/Google TV de la casa por
   ADB en la red (hay que activar la depuración por red en la TV Box y aceptar la tablet una vez). Encender/apagar
   la tele por HDMI-CEC, volumen, pausa, abrir YouTube/Netflix/Disney+ y buscar en todas las apps a la vez

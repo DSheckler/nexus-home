@@ -30,7 +30,9 @@
       try {
         // Sin cancelación de eco ni supresión de ruido: NEXUS no escucha mientras habla,
         // y ese procesado es lo que más CPU consume en esta tablet.
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+        // App Android: micrófono nativo (si el audio del sistema se cae, se recupera sin cerrar la app)
+        const nativeMic = !!(window.NexusAndroid && window.NexusAndroid.micStart);
+        const stream = nativeMic ? null : await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
 
         const pre = [];
         let seg = null, noise = 0.01;
@@ -61,7 +63,8 @@
             if (done.voiced >= cfg.minVoiceMs && onSegment) onSegment(done.frames);
           }
         };
-        audio = (window.MediaStreamTrackProcessor ? readTrack : readWebAudio)(stream, process);
+        audio = nativeMic ? readNative(process) : (window.MediaStreamTrackProcessor ? readTrack : readWebAudio)(stream, process);
+        if (!audio) return false;
         return true;
       } catch {
         return false;
@@ -71,6 +74,20 @@
     })();
     return opening;
   }
+
+  // Micrófono de la app Android: llegan bloques de 4096 muestras de 16 bits en base64
+  function readNative(process) {
+    let ok = false;
+    try { ok = window.NexusAndroid.micStart(); } catch { ok = false; }
+    if (!ok) return null;
+    feedFn = (b64) => {
+      const bin = atob(b64), n = bin.length >> 1, f = new Float32Array(n);
+      for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v > 32767) v -= 65536; f[i] = v / 32768; }
+      process(f);
+    };
+    return { stream: null, stop: () => { feedFn = null; try { window.NexusAndroid.micStop(); } catch { /* */ } } };
+  }
+  let feedFn = null;
 
   // Lee el micrófono directamente de la pista, sin pasar por la salida de audio.
   // En la Tab A (Android 11 + WebView 140) la salida de audio de la página se desconecta
@@ -124,7 +141,7 @@
     onSegment = null;
     if (!audio) return;
     audio.stop();
-    audio.stream.getTracks().forEach((t) => t.stop());
+    if (audio.stream) audio.stream.getTracks().forEach((t) => t.stop());
     audio = null;
   }
 
@@ -184,5 +201,5 @@
     return new Blob([arr], { type: "audio/wav" });
   }
 
-  window.NexusMic = { open, close, listenWake, listenCommand, finishCommand, pause, isOpen, toWavBase64, toWavBlob };
+  window.NexusMic = { feed: (b64) => { if (feedFn) feedFn(b64); }, open, close, listenWake, listenCommand, finishCommand, pause, isOpen, toWavBase64, toWavBlob };
 })();

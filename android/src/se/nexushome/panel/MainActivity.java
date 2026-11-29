@@ -297,7 +297,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String version() {
-            return "1.9";
+            return "2.0";
         }
 
         // ---------- Sonido con el reproductor nativo ----------
@@ -376,6 +376,17 @@ public class MainActivity extends Activity {
                 });
             });
         }
+
+        // ---------- Micrófono nativo (más estable que el del WebView en esta tablet) ----------
+        private NativeMic mic;
+        @JavascriptInterface
+        public boolean micStart() {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false;
+            if (mic == null) mic = new NativeMic(MainActivity.this, web);
+            return mic.start();
+        }
+        @JavascriptInterface
+        public void micStop() { if (mic != null) mic.stop(); }
 
         @JavascriptInterface
         public boolean ttsAvailable() {
