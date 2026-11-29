@@ -159,7 +159,7 @@ body[data-sky="night"] .cap-input { background: rgba(0, 0, 0, .25); }
 /* ---------- Dock ---------- */
 .bar { padding: 1.2rem 1.4rem; border-radius: 99rem; }
 .bar .assistant { background: none; }
-.orb { width: 5.2rem; height: 5.2rem; background: conic-gradient(from 0deg, #ff9a7a, #c79bff, #6fb8ff, #7ff0c9, #ffd36e, #ff9a7a); box-shadow: 0 0 2.4rem rgba(160, 140, 255, .55), inset 0 0 1rem rgba(255, 255, 255, .7); animation: orb-spin 9s linear infinite; }
+.orb { width: 5.2rem; height: 5.2rem; background: conic-gradient(from 0deg, #ff9a7a, #c79bff, #6fb8ff, #7ff0c9, #ffd36e, #ff9a7a); box-shadow: 0 0 2.4rem rgba(160, 140, 255, .55), inset 0 0 1rem rgba(255, 255, 255, .7); }
 @keyframes orb-spin { to { transform: rotate(360deg); } }
 .icon-btn { background: rgba(255, 255, 255, .45); border-color: var(--edge); color: var(--muted); }
 body[data-sky="night"] .icon-btn { background: rgba(255, 255, 255, .06); }

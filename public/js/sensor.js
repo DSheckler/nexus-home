@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const W = 40, H = 30, EVERY_MS = 700;
+  const W = 40, H = 30, EVERY_MS = 1000;
   const NIGHT_PEEK = 0.15, NIGHT_PEEK_MS = 20000;   // de noche: brillo al acercarse
   const DAY_IDLE_MS = 10 * 60 * 1000, DAY_DIM = 0.12; // de día: atenuar sin nadie
   let N = null, stream = null, video = null, ctx = null, prev = null, timer = null;
@@ -22,7 +22,7 @@
   async function start() {
     if (stream || !enabled() || !isApp() || !navigator.mediaDevices) return;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 160 }, height: { ideal: 120 }, frameRate: { ideal: 5, max: 8 } }, audio: false });
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 160 }, height: { ideal: 120 }, frameRate: { ideal: 3, max: 5 } }, audio: false });
     } catch (e) {
       if (window.NexusLog) window.NexusLog({ type: "sensor", msg: String(e && e.name || e) });
       stream = null; return;
@@ -74,12 +74,13 @@
 
   function check() {
     if (busy() || night() || state !== "normal") return;
-    if (Date.now() - Math.max(lastMotion, lastTouch) > DAY_IDLE_MS && !document.querySelector(".sheet-wrap, body.talking")) { setB(DAY_DIM); state = "dim"; }
+    if (Date.now() - Math.max(lastMotion, lastTouch) > DAY_IDLE_MS && !document.querySelector(".sheet-wrap, body.talking")) { setB(DAY_DIM); state = "dim"; document.body.classList.add("idle"); }
   }
 
   function setB(v) { try { window.NexusAndroid.setBrightness(v); } catch { /* sin app */ } }
   function restore() {
     clearTimeout(peekTimer);
+    document.body.classList.remove("idle");
     if (state === "normal") return;
     state = "normal";
     if (N && N.applyMode) N.applyMode(true); else setB(-1); // vuelve el brillo que toque (noche o día)

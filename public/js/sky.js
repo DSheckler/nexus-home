@@ -87,7 +87,7 @@
     }
     // Nubes: las cercanas pasan más rápido
     for (const c of clouds) {
-      c.x += c.v;
+      c.x += c.v * K;
       if (c.x > W + 20) { c.x = -c.w - rnd(0, 200); c.y = rnd(-40, 520); }
       cx.drawImage(c.img, c.x, c.y + Math.sin(t / 5000 + c.z * 9) * 6, c.w, c.h);
     }
@@ -165,12 +165,12 @@
   function drawParts(t) {
     for (const q of parts) {
       if (mode === "rain") {
-        q.y += 22 * q.z * 2; q.x -= 3.2 * q.z * 2; // ×2: 30 fotogramas por segundo
+        q.y += 44 * q.z * K; q.x -= 6.4 * q.z * K;
         if (q.y > H) { if (q.z > .75 && splashes.length < 30) splashes.push({ x: q.x, y: rnd(700, 790), r: 1, a: .5 }); q.y = rnd(-60, -10); q.x = rnd(0, W + 80); }
         cx.strokeStyle = `rgba(70,92,125,${.28 + .3 * q.z})`; cx.lineWidth = 1.6 + 2 * q.z;
         cx.beginPath(); cx.moveTo(q.x, q.y); cx.lineTo(q.x + 5 * q.z, q.y - 34 * q.z); cx.stroke();
       } else if (mode === "snow") {
-        q.y += 2.2 * q.z; q.x += Math.sin(t / 1400 + q.p) * 1.2;
+        q.y += 2.2 * q.z * K; q.x += Math.sin(t / 1400 + q.p) * 1.2 * K;
         if (q.y > H + 10) { q.y = -10; q.x = rnd(0, W); }
         const rr = 1.6 + 3 * q.z;
         cx.fillStyle = "rgba(110,130,165,.28)"; // halo gris: el copo se ve también sobre fondo claro
@@ -189,7 +189,7 @@
       }
     }
     for (let i = splashes.length - 1; i >= 0; i--) {
-      const s = splashes[i]; s.r += 2.8; s.a -= .06;
+      const s = splashes[i]; s.r += 2.8 * K; s.a -= .06 * K;
       if (s.a <= 0) { splashes.splice(i, 1); continue; }
       cx.strokeStyle = `rgba(70,92,125,${s.a})`; cx.lineWidth = 1.6;
       cx.beginPath(); cx.ellipse(s.x, s.y, s.r * 2, s.r * .6, 0, 0, 6.28); cx.stroke();
@@ -199,12 +199,12 @@
   function drawFront(t) {
     for (const q of fparts) {
       if (mode === "rain") {
-        q.y += 60 * q.z; q.x -= 8.8 * q.z;
+        q.y += 60 * q.z * K; q.x -= 8.8 * q.z * K;
         if (q.y > H + 40) { q.y = rnd(-80, -20); q.x = rnd(0, W + 100); }
         cx2.strokeStyle = `rgba(255,255,255,${.22 * q.z})`; cx2.lineWidth = 1.4 * q.z;
         cx2.beginPath(); cx2.moveTo(q.x, q.y); cx2.lineTo(q.x + 7 * q.z, q.y - 48 * q.z); cx2.stroke();
       } else if (mode === "snow") {
-        q.y += 3.2 * q.z; q.x += Math.sin(t / 1200 + q.p) * 1.8;
+        q.y += 3.2 * q.z * K; q.x += Math.sin(t / 1200 + q.p) * 1.8 * K;
         if (q.y > H + 20) { q.y = -16; q.x = rnd(0, W); }
         const rr = 2.5 + 3 * q.z;
         cx2.fillStyle = `rgba(110,130,165,${.22 * q.z})`;
@@ -228,14 +228,19 @@
   }
 
   // ---------- bucle ----------
-  const STEP = 1000 / 30;
-  let last = 0, slow = 0, samples = 0, running = false;
+  // Batería: la lluvia y la nieve a 20 fotogramas por segundo, las nubes y estrellas a 12
+  // (se mueven lento y no se nota). K ajusta los movimientos para que la velocidad sea la misma.
+  let last = 0, slow = 0, samples = 0, running = false, K = 1;
+  const stepFor = () => 1000 / (mode === "rain" || mode === "snow" ? 20 : 12);
   function paused() {
-    return document.hidden || document.body.classList.contains("night") || !!document.querySelector(".sheet-wrap, .ring, .cook");
+    const b = document.body.classList;
+    return document.hidden || b.contains("night") || b.contains("idle") || !!document.querySelector(".sheet-wrap, .ring, .cook");
   }
   function frame(t) {
     requestAnimationFrame(frame);
+    const STEP = stepFor();
     if (t - last < STEP - 2) return;
+    K = STEP / (1000 / 30);
     last = t;
     if (paused()) { if (running) { cx.clearRect(0, 0, W, H); cx2.clearRect(0, 0, W, H); running = false; } return; }
     running = true;
