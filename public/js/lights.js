@@ -299,9 +299,9 @@
       });
       editBtn.textContent = edit ? "Listo" : "Ubicar luces";
       hint.textContent = !bulbs.length ? "Todavía no hay luces. Se buscan solas en la red." :
-        edit ? "Arrastra cada luz a su lugar. Tócala para que parpadee y saber cuál es. Si no tiene nombre, toma el de la habitación." :
+        edit ? "Arrastra cada luz a su lugar; tócala para que parpadee. Si no tiene nombre, toma el de la habitación." :
           "Toca una luz para prenderla o apagarla.";
-      wrap.replaceChildren(hint, svg, h("div", { class: "plan-tools" }, editBtn));
+      wrap.replaceChildren(h("div", { class: "plan-top" }, hint, editBtn), svg);
     }
 
     function attach(g, svg, b, p, H) {
