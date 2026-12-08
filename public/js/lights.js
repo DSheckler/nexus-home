@@ -280,6 +280,9 @@
     function draw() {
       const { pos, W, H, trayH } = layout(plan);
       const svg = sv("svg", { viewBox: `0 0 ${W} ${H + trayH}`, class: "plan" + (edit ? " editing" : ""), role: "img", "aria-label": "Plano de la casa con las luces" });
+      // Al ubicar luces el dedo arrastra la luz, no desplaza la hoja (si no, Android cancela el arrastre)
+      svg.addEventListener("touchstart", (e) => { if (edit && e.target.closest && e.target.closest(".lamp")) e.preventDefault(); }, { passive: false });
+      svg.addEventListener("touchmove", (e) => { if (edit) e.preventDefault(); }, { passive: false });
       for (const r of plan.rooms || []) {
         svg.append(sv("rect", { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.8, class: "room" }));
         svg.append(sv("text", { x: r.x + 1.6, y: r.y + 3.4, class: "room-name" }, r.name));

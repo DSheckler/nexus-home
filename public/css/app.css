@@ -1010,6 +1010,7 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 .plan-wrap .plan-hint { margin: .4rem 0 0; flex: 1; }
 .plan-top { display: flex; align-items: center; justify-content: space-between; gap: 1.6rem; }
 .plan-top .btn { flex: none; }
+.plan.editing { touch-action: none; }
 .plan.editing .lamp { cursor: grab; touch-action: none; }
 .plan.editing .lamp .dot { stroke: var(--sun); stroke-width: .7; }
 .plan .lamp .halo { pointer-events: all; }
