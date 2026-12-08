@@ -166,6 +166,7 @@
     }
     if (ck && ck.start && window.NexusCook) window.NexusCook.start(ck.start, { silent: true });
     if (j.changed && j.changed.tv && window.NexusTV) window.NexusTV.fromVoice(j.changed.tv);
+    if (j.changed && j.changed.lights && window.NexusLights) window.NexusLights.fromVoice(j.changed.lights);
     history.push({ role: "user", text }, { role: "assistant", text: j.reply });
     history = history.slice(-8);
     lastTurnAt = Date.now();

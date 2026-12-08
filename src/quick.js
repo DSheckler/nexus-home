@@ -52,6 +52,21 @@ const WX = /\b(tiempo|clima|temperatura|grados|frio|calor|abrigo)\b/;
 const WET = /\b(llover|llovera|llueve|lluvia|nevar|nevara|nieva|nieve|paraguas)\b/;
 const NOT_WX = /\b(temporizador|alarma|recuerda|recuerdame|avisa|avisame|cuanto tiempo|queda|falta|tarda|hace cuanto|semana|pasado manana)\b/;
 
+// Luces: a qué ampolletas se refiere la frase, según los nombres que reporta la tablet
+async function lightTarget(env, raw) {
+  const st = await env.NEXUS_KV.get("lights", "json");
+  const bulbs = (st && st.bulbs) || [];
+  if (!bulbs.length) return { err: "Todavía no hay luces conectadas a NEXUS." };
+  const r = String(raw || "").replace(/^(la|el|los|las) /, "").trim();
+  if (!r || /^(todas?|todo|toda la casa|la casa|casa)$/.test(r)) return { target: "all", label: "las luces", bulbs };
+  const f = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const names = [...new Set(bulbs.map((b) => b.name).filter(Boolean))];
+  const hit = names.find((n) => f(n) === r) || names.find((n) => f(n).includes(r) || r.includes(f(n)));
+  if (!hit) return { err: `No encuentro una luz llamada «${originalTail(ORIGINAL.text, r) || r}».` + (names.length ? ` Las que tengo son: ${names.join(", ")}.` : " Pónganles nombre en Casa → Luces.") };
+  const mine = bulbs.filter((b) => b.name === hit);
+  return { target: hit, label: (mine.length > 1 ? "las luces de " : "la luz de ") + hit, bulbs: mine };
+}
+
 // Temporizadores: "pon un temporizador de 5 minutos", "avísame dentro de 10 minutos para la pasta"…
 function timerIntent(re, amountAt, labelAt) {
   return {
@@ -119,6 +134,51 @@ const INTENTS = [
   timerIntent(/^(pon|ponme|crea|programa|inicia|activa|empieza)( un| una)? (temporizador|timer|cronometro|alarma) (de )?(.+?)( para (.+))?$/, 5, 7),
   timerIntent(/^(avisame|recuerdame|llamame) (en|dentro de) (.+?)( para (.+))?$/, 3, 5),
   timerIntent(/^(temporizador|timer|cronometro) (de )?(.+?)( para (.+))?$/, 3, 5),
+
+  // ---------- luces Shelly (la tablet manda la orden a las ampolletas) ----------
+  // "apaga la luz de la cocina", "prende todas las luces", "apaga las luces"
+  { re: /^(prende|prender|enciende|encender|apaga|apagar) (todas )?(la |las |los )?(luz|luces|lampara|lamparas|ampolleta|ampolletas)( (de|del|en)( la| el| los| las)?)?( (.+))?$/, run: async (m, env, changed) => {
+    const on = !/^apag/.test(m[1]);
+    const t = await lightTarget(env, m[2] ? "" : m[9]);
+    if (t.err) return t.err;
+    changed.lights = { target: t.target, on };
+    return `${on ? "Prendiendo" : "Apagando"} ${t.label}.`;
+  } },
+  // "luz de la cocina al 30 %", "pon las luces al 50"
+  { re: /^(pon |deja |baja |sube )?(la |las )?(luz|luces)( (de|del|en)( la| el)?)?( (.+?))? (al|a|en) (\d{1,3}) ?(%|por ciento)?$/, run: async (m, env, changed) => {
+    const t = await lightTarget(env, m[8]);
+    if (t.err) return t.err;
+    const v = Math.max(1, Math.min(100, Number(m[10])));
+    changed.lights = { target: t.target, brightness: v };
+    return `${t.label[0].toUpperCase() + t.label.slice(1)} al ${v} %.`;
+  } },
+  // "sube la luz de la cocina", "baja las luces"
+  { re: /^(sube|subele|baja|bajale) (un poco )?(la |las )?(luz|luces)( (de|del|en)( la| el)?)?( (.+))?$/, run: async (m, env, changed) => {
+    const t = await lightTarget(env, m[9]);
+    if (t.err) return t.err;
+    const cur = t.bulbs.filter((b) => b.on);
+    const now = cur.length ? Math.round(cur.reduce((a, b) => a + (b.brightness || 0), 0) / cur.length) : 0;
+    const v = /^sub/.test(m[1]) ? Math.min(100, (now || 0) + 25) : Math.max(5, (now || 50) - 25);
+    changed.lights = { target: t.target, brightness: v };
+    return `${t.label[0].toUpperCase() + t.label.slice(1)} al ${v} %.`;
+  } },
+  // "luz cálida en la cocina", "pon las luces frías"
+  { re: /^(pon |deja )?(la |las )?(luz|luces) (mas )?(calida|calidas|fria|frias|neutra|neutras|blanca|blancas|amarilla|amarillas)( (de|del|en)( la| el)?)?( (.+))?$/, run: async (m, env, changed) => {
+    const t = await lightTarget(env, m[10]);
+    if (t.err) return t.err;
+    const tone = /^(calida|amarilla)/.test(m[5]) ? "calida" : /^(fria|blanca)/.test(m[5]) ? "fria" : "neutra";
+    changed.lights = { target: t.target, tone };
+    return `Luz ${{ calida: "cálida", fria: "fría", neutra: "neutra" }[tone]} ${t.target === "all" ? "en toda la casa" : "en " + t.target}.`;
+  } },
+  { re: /^(que|cuales) luces (hay )?(estan )?(prendidas|encendidas)$|^hay (alguna )?luz (prendida|encendida)$/, run: async (m, env) => {
+    const st = await env.NEXUS_KV.get("lights", "json");
+    const bulbs = (st && st.bulbs) || [];
+    if (!bulbs.length) return "Todavía no hay luces conectadas a NEXUS.";
+    const on = bulbs.filter((b) => b.on && !b.off);
+    if (!on.length) return "Todas las luces están apagadas.";
+    const names = [...new Set(on.map((b) => b.name || "sin nombre"))];
+    return `Hay ${on.length === 1 ? "una luz prendida" : on.length + " luces prendidas"}: ${names.join(", ")}.`;
+  } },
 
   // ---------- tele (la tablet manda la orden a la TV Box) ----------
   { re: /^(enciende|prende|encender|prender) (la )?(tele|television|tv)$/, run: async (m, env, changed) => { changed.tv = { action: "on" }; return "Encendiendo la tele."; } },

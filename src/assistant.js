@@ -164,6 +164,25 @@ function buildTools(env, changed) {
       parameters: S({ accion: { type: "string", enum: ["on", "off", "volup", "voldown", "mute", "playpause", "home", "app", "search", "ytsearch"] }, valor: { type: "string", description: "app: youtube|netflix|disney|music; search: lo que se quiere ver (busca en todas las apps); ytsearch: solo en YouTube; volumen: cuántos pasos (1-10)" } }, ["accion"]),
       run: async (a) => { changed.tv = { action: a.accion, arg: a.valor || "" }; return { enviado: true }; },
     },
+    luces: {
+      description: "Controla las luces (ampolletas Shelly) de la casa: prender, apagar, brillo o tono. 'lugar' es el nombre de la luz o habitación (por ejemplo Cocina) o 'todas'. Usa ver_luces si no sabes los nombres.",
+      parameters: S({ lugar: { type: "string" }, accion: { type: "string", enum: ["prender", "apagar", "brillo", "tono"] }, brillo: { type: "number", description: "1-100 (accion brillo)" }, tono: { type: "string", enum: ["calida", "neutra", "fria"] } }, ["accion"]),
+      run: async (a) => {
+        const st = await env.NEXUS_KV.get("lights", "json");
+        if (!st || !(st.bulbs || []).length) return { error: "No hay luces conectadas" };
+        const c = { target: a.lugar || "all" };
+        if (a.accion === "prender") c.on = true; else if (a.accion === "apagar") c.on = false;
+        else if (a.accion === "brillo") c.brightness = Math.max(1, Math.min(100, Number(a.brillo) || 50));
+        else c.tone = a.tono || "calida";
+        changed.lights = c;
+        return { enviado: true };
+      },
+    },
+    ver_luces: {
+      description: "Luces de la casa: nombre, si están prendidas, brillo (%) y consumo (W).",
+      parameters: S({}),
+      run: async () => ((await env.NEXUS_KV.get("lights", "json")) || { bulbs: [] }).bulbs.map((b) => ({ nombre: b.name || "sin nombre", prendida: b.on, brillo: b.brightness, watts: b.power, sin_conexion: b.off })),
+    },
     dejar_recado: {
       description: "Deja un recado para alguien de la familia que se muestra en el panel cuando llegue a casa (\"cuando llegue Ana dile que…\"). Si ya está en casa, se deja al tiro como nota.",
       parameters: S({ para: { type: "string", description: "Nombre de la persona" }, texto: { type: "string" } }, ["para", "texto"]),

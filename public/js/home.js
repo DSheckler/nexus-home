@@ -213,6 +213,12 @@
       const home = known.filter((n) => pres[n].home);
       top.unshift(chip("presence" + (home.length ? "" : " empty"), "home", home.length ? home.join(", ") : "Nadie", () => openPresence()));
     }
+    // Luces Shelly: cuántas hay encendidas (toque: hoja de luces)
+    const L = window.NexusLights;
+    if (L && L.available() && L.list().length) {
+      const n = L.onCount();
+      top.push(chip("lights" + (n ? " lit" : ""), "bulb", n ? (n === 1 ? "1 luz" : n + " luces") : "Luces", () => L.open()));
+    }
     const pp = powerPill();
     if (pp) chips.push(pp);
     const g = (data.garbage || [])[0];
@@ -785,6 +791,7 @@
       N.h("button", { class: "btn ghost", type: "button", onclick: goFrom(openHouse, openAbroad) }, "Familia lejos"),
       N.h("button", { class: "btn ghost", type: "button", onclick: goFrom(openHouse, openVacation) }, "Vacaciones"),
       window.NexusTV && window.NexusTV.available() ? N.h("button", { class: "btn ghost", type: "button", onclick: () => window.NexusTV.open() }, "Tele") : null,
+      window.NexusLights && window.NexusLights.available() ? N.h("button", { class: "btn ghost", type: "button", onclick: () => window.NexusLights.open() }, "Luces") : null,
       sensorButton());
   }
   // Sensor de presencia (cámara): solo en la app de la tablet
@@ -1179,6 +1186,10 @@
         const report = (ok, msg) => N.api("/api/tv/result", { method: "POST", body: { id: m.id, ok, msg } }).catch(() => {});
         if (!window.NexusTV.available()) report(false, "La tablet no tiene la app con control de tele");
         else window.NexusTV.run(m.action, m.arg || "").then(() => report(true, "")).catch((e) => report(false, e.message));
+      } else if (m.type === "lights" && m.id && window.NexusLights) {
+        // Orden de luces desde un celular: la tablet la ejecuta y avisa el resultado
+        if (window.NexusLights.available()) window.NexusLights.fromPhone(m);
+        else N.api("/api/lights/state", { method: "POST", body: { id: m.id, ok: false, msg: "La tablet no tiene la app con control de luces" } }).catch(() => {});
       } else if (m.type === "presence" && m.presence) {
         data.presence = m.presence; render();
       } else if (m.type === "errands" && Array.isArray(m.errands)) {
@@ -1230,6 +1241,8 @@
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
   }
 
-  window.NexusHome = { init, refresh, openWarn, openSheet: (...a) => { backTo = openHouse; return openSheet(...a); }, openList, openMusic, openHouse, openApp, openChores, openMenu: openMenuFresh, vacationActive, fitLayout, settings: () => (data && data.settings) || {},
+  let lightsT = null;
+  const refreshLights = () => { clearTimeout(lightsT); lightsT = setTimeout(() => { if (data) { lastKey = ""; render(); } }, 300); };
+  window.NexusHome = { init, refresh, refreshLights, openWarn, openSheet: (...a) => { backTo = openHouse; return openSheet(...a); }, openList, openMusic, openHouse, openApp, openChores, openMenu: openMenuFresh, vacationActive, fitLayout, settings: () => (data && data.settings) || {},
     timers: () => ((data && data.timers) || []).map((t) => ({ ...t, endsAt: t.endsAt + (data.skew || 0) })) };
 })();

@@ -57,6 +57,13 @@ Runs entirely on Cloudflare's free tier. Built for Sweden (SMHI warnings, SE1–
   La página solo puede pedir órdenes de una lista fija; la TV Box se busca sola en la red.
   Desde el celular, pestaña **Tele**: la orden va al servidor, este se la pasa a la tablet (que está en la misma red que
   la TV Box) y la tablet responde si funcionó. Encender sigue siendo con el control: en reposo la TV Box se desconecta.
+- **Luces Shelly** (app Android 2.1): la tablet busca sola las ampolletas Shelly Gen2/Gen3 de la red (probado con Duo Bulb
+  Gen3) y les habla con su API local, sin nube ni claves. Cada ampolleta guarda su nombre (Casa → Luces → Nombrar
+  ampolletas, con «Parpadear» para saber cuál es); las que tienen el mismo nombre se controlan juntas. Prender/apagar,
+  brillo y tono (cálida a fría), una píldora arriba con cuántas hay prendidas y por voz: «Oye NEXUS, apaga la luz de la
+  cocina», «luces al 30 %», «luz cálida en el living», «¿qué luces están prendidas?». Desde el celular, pestaña **Luces**:
+  la orden pasa por el servidor a la tablet. La app solo envía órdenes fijas y solo a direcciones privadas; el estado
+  se revisa cada minuto (por si alguien usa el interruptor).
 - **Fondo de aurora boreal**: cuando NOAA prevé auroras (Kp alto) y el cielo está despejado, el cielo animado muestra
   cortinas de aurora detrás del cristal (y un resplandor verde quieto en el modo noche). Vista previa: `?aurora=1`.
 - **Sensor de presencia** (app Android 1.7): la cámara frontal detecta movimiento en la propia tablet, sin guardar

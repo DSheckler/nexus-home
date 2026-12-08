@@ -29,8 +29,8 @@
     header { display: flex; align-items: baseline; justify-content: space-between; padding: 18px 0 10px; }
     h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -.01em; }
     .who { font-size: 15px; color: var(--muted); background: none; border: 0; padding: 4px 0; }
-    .tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; background: var(--line); padding: 4px; border-radius: 12px; margin: 6px 0 18px; }
-    .tabs button { border: 0; border-radius: 9px; padding: 9px 2px; font-size: 14px !important; font: inherit; font-weight: 500; background: transparent; color: var(--text); }
+    .tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); overflow-x: auto; scrollbar-width: none; gap: 6px; background: var(--line); padding: 4px; border-radius: 12px; margin: 6px 0 18px; }
+    .tabs button { border: 0; border-radius: 9px; padding: 9px 8px; font-size: 14px !important; font: inherit; font-weight: 500; background: transparent; color: var(--text); }
     .tabs button[aria-selected="true"] { background: var(--panel); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
     .panel { background: var(--panel); border-radius: 16px; overflow: hidden; }
     ul { list-style: none; margin: 0; padding: 0; }
@@ -118,6 +118,17 @@
     details.meta2 { margin-top: 10px; font-size: 13px; }
     details.meta2 code { word-break: break-all; font-size: 12px; }
     .tv-search { display: flex; gap: 8px; margin: 0 0 6px; }
+    .lt-all { display: flex; gap: 8px; margin-bottom: 12px; }
+    .lt-all .btn { flex: 1; }
+    .lt-all .btn.off { background: var(--panel); color: var(--text); border: 1px solid var(--line); }
+    .lt-row { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; margin-bottom: 10px; }
+    .lt-row.on { border-color: rgba(232, 184, 106, .8); background: color-mix(in srgb, var(--panel) 88%, #e8b86a); }
+    .lt-head { display: flex; align-items: center; gap: 10px; }
+    .lt-name { flex: 1; min-width: 0; display: flex; flex-direction: column; font-weight: 600; }
+    .lt-name small { font-weight: 400; color: var(--muted); font-size: 13px; }
+    .lt-sl { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+    .lt-sl span:first-child { min-width: 46px; }
+    .lt-sl input { flex: 1; accent-color: #d9a24a; height: 28px; }
     .tv-search input { flex: 1; min-width: 0; font-size: 17px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
     .remote { display: flex; flex-direction: column; align-items: center; gap: 16px; margin: 14px 0 6px; }
     .dpad { position: relative; width: 230px; height: 230px; border-radius: 50%; background: var(--panel); border: 1px solid var(--line); box-shadow: inset 0 2px 10px rgba(0,0,0,.08); }
@@ -227,6 +238,7 @@
       <button type="button" role="tab" id="tabPower" aria-selected="false">Luz</button>
       <button type="button" role="tab" id="tabHouse" aria-selected="false">Casa</button>
       <button type="button" role="tab" id="tabTv" aria-selected="false">Tele</button>
+      <button type="button" role="tab" id="tabLights" aria-selected="false">Luces</button>
     </div>
 
     <section id="shop">
@@ -391,6 +403,15 @@
         <button class="off" data-tv="off" type="button">Apagar la tele</button>
       </div>
       <p class="meta2 tv-state" id="tvState">Para encenderla usa el control de la tele.</p>
+    </section>
+
+    <section id="lights" class="hidden">
+      <div class="lt-all">
+        <button class="btn" type="button" id="ltAllOn">Prender todas</button>
+        <button class="btn off" type="button" id="ltAllOff">Apagar todas</button>
+      </div>
+      <div id="ltList"></div>
+      <p class="meta2 tv-state" id="ltState">Las luces las controla la tablet de la cocina.</p>
     </section>
 
     <section id="power" class="hidden">
@@ -739,6 +760,10 @@
           let msg; try { msg = JSON.parse(ev.data); } catch { return; }
           if (msg.type === "shopping" && Array.isArray(msg.items)) renderShop(msg.items);
           if (msg.type === "presence" && msg.presence) renderPresence(msg.presence);
+          if (msg.type === "lightsstate") {
+            if (msg.id && ltWait.has(msg.id)) { ltWait.get(msg.id)(msg.ok, msg.msg); ltWait.delete(msg.id); }
+            if (Array.isArray(msg.bulbs)) renderLights(msg.bulbs);
+          }
           if (msg.type === "tvresult" && tvWait.has(msg.id)) { tvWait.get(msg.id)(msg.ok, msg.msg); tvWait.delete(msg.id); }
           if (msg.type === "receipts" && store.get("tab") === "shop") loadReceipts();
           if (msg.type === "notes" && Array.isArray(msg.notes) && !player) renderNotes(msg.notes);
@@ -997,7 +1022,7 @@
 
       // ---------- Pestañas y actualización ----------
       function tab(which) {
-        for (const [t, id] of [["shop", "tabShop"], ["notes", "tabNotes"], ["menu", "tabMenu"], ["chores", "tabChores"], ["power", "tabPower"], ["house", "tabHouse"], ["tv", "tabTv"]]) {
+        for (const [t, id] of [["shop", "tabShop"], ["notes", "tabNotes"], ["menu", "tabMenu"], ["chores", "tabChores"], ["power", "tabPower"], ["house", "tabHouse"], ["tv", "tabTv"], ["lights", "tabLights"]]) {
           $(t).classList.toggle("hidden", t !== which);
           $(id).setAttribute("aria-selected", String(t === which));
         }
@@ -1007,6 +1032,7 @@
         if (which === "menu") loadMenu();
         if (which === "house") { loadHouse(); loadPresence(); }
         if (which === "shop") loadReceipts();
+        if (which === "lights") loadLights();
       }
       $("tabShop").addEventListener("click", () => tab("shop"));
       $("tabNotes").addEventListener("click", () => tab("notes"));
@@ -1015,6 +1041,7 @@
       $("tabMenu").addEventListener("click", () => tab("menu"));
       $("tabHouse").addEventListener("click", () => tab("house"));
       $("tabTv").addEventListener("click", () => tab("tv"));
+      $("tabLights").addEventListener("click", () => tab("lights"));
 
       // ---------- Tele: la orden pasa por el servidor a la tablet de la cocina ----------
       const tvWait = new Map();
@@ -1029,6 +1056,61 @@
       }
       document.querySelectorAll("[data-tv]").forEach((b) => b.addEventListener("click", () => tvSend(b.dataset.tv, b.dataset.arg, b)));
       $("tvSearch").addEventListener("submit", (e) => { e.preventDefault(); const q = $("tvQ").value.trim(); if (q) { tvSend($("tvYt").checked ? "ytsearch" : "search", q); $("tvQ").value = ""; $("tvQ").blur(); } });
+      // ---------- Luces: la orden pasa por el servidor a la tablet, que habla con las ampolletas ----------
+      const ltWait = new Map();
+      let ltBulbs = [];
+      async function loadLights() {
+        try { const j = await api("/api/lights"); renderLights(j.bulbs || []); }
+        catch (e) { $("ltState").textContent = "No se pudieron cargar las luces."; }
+      }
+      function renderLights(bulbs) {
+        ltBulbs = bulbs;
+        if (document.activeElement && document.activeElement.closest("#ltList")) return; // no mover el control que se está usando
+        const groups = new Map();
+        for (const b of bulbs) {
+          const name = (b.name || "").trim() || "Sin nombre";
+          if (!groups.has(name)) groups.set(name, []);
+          groups.get(name).push(b);
+        }
+        const list = [...groups.entries()].sort((a, b) => (a[0] === "Sin nombre") - (b[0] === "Sin nombre") || a[0].localeCompare(b[0], "es"));
+        $("ltList").replaceChildren(...list.map(([name, bs]) => {
+          const on = bs.filter((b) => b.on && !b.off).length;
+          const ref = bs.find((b) => b.on) || bs[0];
+          const target = name === "Sin nombre" ? bs[0].id : name;
+          const row = el("div", "lt-row" + (on ? " on" : ""));
+          const head = el("div", "lt-head");
+          const nm = el("div", "lt-name", name);
+          nm.append(el("small", "", bs.length === 1 ? (bs[0].off ? "Sin conexión" : on ? "Encendida · " + ref.brightness + " %" : "Apagada") : on + " de " + bs.length + " encendidas"));
+          const t = el("button", on ? "btn" : "ghost-btn", on ? "Apagar" : "Prender");
+          t.type = "button";
+          t.addEventListener("click", () => ltSend({ target, on: !on }, t));
+          head.append(nm, t);
+          const sl = (label, attrs, key, end) => {
+            const w = el("label", "lt-sl"); const i = document.createElement("input");
+            Object.assign(i, { type: "range", ...attrs });
+            i.addEventListener("change", () => { ltSend({ target, [key]: Number(i.value) }); i.blur(); });
+            w.append(el("span", "", label), i); if (end) w.append(el("span", "", end));
+            return w;
+          };
+          row.append(head,
+            sl("Brillo", { min: 1, max: 100, value: ref.brightness || 100 }, "brightness"),
+            sl("Cálida", { min: 2700, max: 6500, step: 100, value: ref.ct || 2700 }, "ct", "Fría"));
+          return row;
+        }));
+        if (!bulbs.length) $("ltState").textContent = "Todavía no hay luces. Se buscan desde la tablet: Casa → Luces.";
+      }
+      async function ltSend(cmd, btn) {
+        if (btn) btn.disabled = true;
+        $("ltState").textContent = "Enviando…";
+        try {
+          const j = await api("/api/lights", { method: "POST", body: cmd });
+          const t = setTimeout(() => { ltWait.delete(j.id); $("ltState").textContent = "La tablet no respondió. ¿Está encendida y con conexión?"; if (btn) btn.disabled = false; }, 15000);
+          ltWait.set(j.id, (ok, msg) => { clearTimeout(t); $("ltState").textContent = ok ? (msg ? "Listo, pero " + msg + "." : "Listo.") : "No se pudo: " + (msg || "la ampolleta no responde"); if (btn) btn.disabled = false; });
+        } catch (err) { $("ltState").textContent = "No se pudo enviar: " + (err.message || "error"); if (btn) btn.disabled = false; }
+      }
+      $("ltAllOn").addEventListener("click", (e) => ltSend({ target: "all", on: true }, e.currentTarget));
+      $("ltAllOff").addEventListener("click", (e) => ltSend({ target: "all", on: false }, e.currentTarget));
+
       tab(store.get("tab") || "shop");
 
       // ---------- Avisos de SMHI (amarillo, naranja o rojo en tu zona) ----------
@@ -1069,8 +1151,8 @@
       // La familia viene de la configuración del servidor
       api("/api/config").then((c) => {
         if (c.scope === "guest") {
-          for (const id of ["tabChores", "tabPower", "tabMenu", "tabHouse", "tabTv", "recBtn", "recHint", "rcSec", "whenHomeWrap"]) $(id).classList.add("hidden");
-          if (["chores", "power", "menu", "house", "tv"].includes(store.get("tab"))) tab("shop");
+          for (const id of ["tabChores", "tabPower", "tabMenu", "tabHouse", "tabTv", "tabLights", "recBtn", "recHint", "rcSec", "whenHomeWrap"]) $(id).classList.add("hidden");
+          if (["chores", "power", "menu", "house", "tv", "lights"].includes(store.get("tab"))) tab("shop");
           const note = el("p", "guest-note", "Estás como invitado: puedes usar la lista de compras y dejar notas.");
           $("app").prepend(note);
         }

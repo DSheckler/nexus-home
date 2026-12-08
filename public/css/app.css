@@ -984,3 +984,26 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 .cook-hint { margin: 0; font-size: 1.7rem; color: var(--muted); }
 .cook-foot { display: flex; gap: 1.2rem; justify-content: flex-end; }
 .cook-foot .btn { font-size: 2.2rem; padding: 1.4rem 2.6rem; }
+
+/* Luces Shelly */
+.pill.lights { --ic-bg: rgba(255, 255, 255, .08); --ic-fg: var(--muted); }
+.pill.lights.lit { border-color: rgba(232, 184, 106, .8); background: rgba(232, 184, 106, .22); --ic-bg: rgba(232, 184, 106, .35); --ic-fg: #f3d29a; }
+.lights-list { display: flex; flex-direction: column; gap: 1.2rem; }
+.lights-all { display: flex; gap: 1rem; }
+.lights-all .btn { flex: 1; }
+.light-row { padding: 1.4rem 1.6rem; border: 1px solid var(--line); border-radius: 1.6rem; }
+.light-row.on { border-color: rgba(232, 184, 106, .7); background: rgba(232, 184, 106, .1); }
+.light-head { display: flex; align-items: center; gap: 1.2rem; }
+.light-head .ic { width: 3rem; height: 3rem; flex: none; opacity: .5; }
+.light-row.on .light-head .ic { opacity: 1; color: #d9a24a; }
+.light-name { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 2rem; }
+.light-name small { font-size: 1.5rem; color: var(--muted); }
+.light-toggle { min-width: 11rem; }
+.light-slider { display: flex; align-items: center; gap: 1rem; margin-top: 1rem; font-size: 1.5rem; color: var(--muted); }
+.light-slider span:first-child { min-width: 5.5rem; }
+.light-slider input { flex: 1; height: 3.2rem; accent-color: #d9a24a; }
+.light-slider input.ct { accent-color: #9fb8d8; background: linear-gradient(90deg, #f3c27a, #f6f1e6, #cfe0f5); border-radius: 1rem; }
+.lights-foot { display: flex; gap: 1rem; justify-content: space-between; }
+.light-setup { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; }
+.light-setup .ed-input { flex: 1; min-width: 0; font-size: 1.9rem; }
+.light-num { width: 3rem; text-align: center; font-size: 1.8rem; color: var(--muted); }

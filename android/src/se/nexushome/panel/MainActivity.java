@@ -278,6 +278,134 @@ public class MainActivity extends Activity {
             }).start();
         }
 
+        // ---------- Luces Shelly (API local Gen2/Gen3 en la red de la casa) ----------
+        // Solo órdenes fijas (estado, prender/apagar, brillo, tono, identificar, nombre) y solo a IPs privadas.
+        private final java.util.concurrent.ExecutorService lightPool = java.util.concurrent.Executors.newFixedThreadPool(4);
+
+        // HTTP mínimo por socket: la app no permite HTTP sin cifrar en general; esto solo habla con IPs privadas
+        private String httpLocal(String ip, String reqMethod, String path, String body, int timeout) throws Exception {
+            try (java.net.Socket s = new java.net.Socket()) {
+                s.connect(new java.net.InetSocketAddress(ip, 80), timeout);
+                s.setSoTimeout(timeout);
+                byte[] b = body == null ? new byte[0] : body.getBytes("UTF-8");
+                String head = reqMethod + " " + path + " HTTP/1.0\r\nHost: " + ip + "\r\nConnection: close\r\n"
+                        + (body == null ? "" : "Content-Type: application/json\r\nContent-Length: " + b.length + "\r\n") + "\r\n";
+                java.io.OutputStream o = s.getOutputStream();
+                o.write(head.getBytes("UTF-8")); o.write(b); o.flush();
+                java.io.InputStream in = s.getInputStream();
+                java.io.ByteArrayOutputStream r = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[4096]; int n;
+                while ((n = in.read(buf)) > 0 && r.size() < 65536) r.write(buf, 0, n);
+                String all = r.toString("UTF-8");
+                int k = all.indexOf("\r\n\r\n");
+                if (!all.startsWith("HTTP/1.") || k < 0) throw new Exception("respuesta no válida");
+                return all.substring(k + 4);
+            }
+        }
+
+        private String shellyPost(String ip, String method, JSONObject params, int timeout) throws Exception {
+            JSONObject body = new JSONObject().put("id", 1).put("method", method).put("params", params == null ? new JSONObject() : params);
+            JSONObject r = new JSONObject(httpLocal(ip, "POST", "/rpc", body.toString(), timeout));
+            if (r.has("error")) throw new Exception(r.getJSONObject("error").optString("message", "error"));
+            return r.optJSONObject("result") == null ? "{}" : r.getJSONObject("result").toString();
+        }
+
+        private String shellyGet(String ip, String path, int timeout) throws Exception {
+            return httpLocal(ip, "GET", path, null, timeout);
+        }
+
+        private void lightDone(String id, boolean ok, String text) {
+            String safe = id.replaceAll("[^A-Za-z0-9_-]", "");
+            String json = JSONObject.quote(text == null ? "" : text);
+            runOnUiThread(() -> web.evaluateJavascript("window.NexusLights&&NexusLights.done('" + safe + "'," + ok + "," + json + ")", null));
+        }
+
+        // action: status | set (arg JSON: on, brightness 0-100, ct 2700-6500, transition s) | toggle | identify | name (arg texto)
+        @JavascriptInterface
+        public boolean lightCommand(final String ip, final String action, final String arg, final String id) {
+            if (!privateIp(ip)) return false;
+            final String method; final JSONObject params = new JSONObject();
+            try {
+                params.put("id", 0);
+                switch (action) {
+                    case "status": method = "CCT.GetStatus"; break;
+                    case "toggle": method = "CCT.Toggle"; break;
+                    case "identify": method = "CCT.GetStatus"; break;
+                    case "set": {
+                        method = "CCT.Set";
+                        JSONObject a = new JSONObject(arg == null ? "{}" : arg);
+                        if (a.has("on")) params.put("on", a.getBoolean("on"));
+                        if (a.has("brightness")) params.put("brightness", Math.max(1, Math.min(100, a.getInt("brightness"))));
+                        if (a.has("ct")) params.put("ct", Math.max(2700, Math.min(6500, a.getInt("ct"))));
+                        if (a.has("transition")) params.put("transition_duration", Math.max(0, Math.min(30, a.getDouble("transition"))));
+                        break;
+                    }
+                    case "name": {
+                        method = "Sys.SetConfig";
+                        String n = arg == null ? "" : arg.replaceAll("[^\\p{L}\\p{N} _-]", "").trim();
+                        if (n.length() > 40) n = n.substring(0, 40);
+                        params.remove("id");
+                        params.put("config", new JSONObject().put("device", new JSONObject().put("name", n.isEmpty() ? JSONObject.NULL : n)));
+                        break;
+                    }
+                    default: return false;
+                }
+            } catch (Exception e) { return false; }
+            lightPool.execute(() -> {
+                try {
+                    if (action.equals("identify")) {
+                        // Parpadea 3 veces y vuelve como estaba, para saber cuál es cuál
+                        JSONObject st = new JSONObject(shellyPost(ip, "CCT.GetStatus", new JSONObject().put("id", 0), 4000));
+                        boolean was = st.optBoolean("output");
+                        for (int i = 0; i < 3; i++) {
+                            shellyPost(ip, "CCT.Set", new JSONObject().put("id", 0).put("on", true).put("brightness", 100).put("transition_duration", 0), 4000);
+                            Thread.sleep(450);
+                            shellyPost(ip, "CCT.Set", new JSONObject().put("id", 0).put("on", false).put("transition_duration", 0), 4000);
+                            Thread.sleep(450);
+                        }
+                        shellyPost(ip, "CCT.Set", new JSONObject().put("id", 0).put("on", was).put("brightness", Math.max(1, st.optInt("brightness", 100))).put("transition_duration", 0), 4000);
+                        lightDone(id, true, "{}");
+                        return;
+                    }
+                    lightDone(id, true, shellyPost(ip, method, params, 4000));
+                }
+                catch (Exception e) { lightDone(id, false, String.valueOf(e.getMessage())); }
+            });
+            return true;
+        }
+
+        // Busca luces Shelly en la red: [{ip, id, name, model, on, brightness, ct}]
+        @JavascriptInterface
+        public void lightScan(final String id) {
+            new Thread(() -> {
+                final org.json.JSONArray out = new org.json.JSONArray();
+                try {
+                    WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+                    int ip = wm.getConnectionInfo().getIpAddress();
+                    String base = (ip & 0xff) + "." + ((ip >> 8) & 0xff) + "." + ((ip >> 16) & 0xff) + ".";
+                    java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(32);
+                    for (int i = 1; i < 255; i++) {
+                        final String h = base + i;
+                        pool.execute(() -> {
+                            try {
+                                JSONObject d = new JSONObject(shellyGet(h, "/shelly", 2500));
+                                if (d.optInt("gen", 0) < 2) return;
+                                JSONObject st = new JSONObject(shellyPost(h, "CCT.GetStatus", new JSONObject().put("id", 0), 2500));
+                                JSONObject o = new JSONObject().put("ip", h).put("id", d.optString("id")).put("model", d.optString("model"))
+                                        .put("name", d.isNull("name") ? "" : d.optString("name"))
+                                        .put("on", st.optBoolean("output")).put("brightness", st.optInt("brightness"))
+                                        .put("ct", st.optInt("ct")).put("power", st.optDouble("apower", 0));
+                                synchronized (out) { out.put(o); }
+                            } catch (Exception e) { /* nada o no es una luz */ }
+                        });
+                    }
+                    pool.shutdown();
+                    pool.awaitTermination(20, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (Exception e) { /* sin Wi-Fi */ }
+                lightDone(id, true, out.toString());
+            }).start();
+        }
+
         @JavascriptInterface
         public void setBrightness(final float value) {
             // value 0..1; negativo = brillo automático del sistema
@@ -297,7 +425,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String version() {
-            return "2.0";
+            return "2.1";
         }
 
         // ---------- Sonido con el reproductor nativo ----------

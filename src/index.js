@@ -23,9 +23,29 @@ import { handlePush, startWatches, ensureWatches, watchStatus } from "./gcalpush
 export { HomeHub } from "./hub.js";
 
 // Cambiar en cada publicación: la tablet se recarga sola al detectarlo.
-const VERSION = "1.30.0";
+const VERSION = "1.31.1";
 
 // Todo lo de la casa en una sola petición para el panel
+// Orden de luces validada: { target, on?, toggle?, brightness?, ct?, tone? }
+function lightCmd(b) {
+  if (!b || typeof b !== "object") return null;
+  const c = { target: String(b.target || "all").slice(0, 40) };
+  if (typeof b.on === "boolean") c.on = b.on;
+  if (b.toggle) c.toggle = true;
+  if (Number(b.brightness) > 0) c.brightness = Math.max(1, Math.min(100, Math.round(Number(b.brightness))));
+  if (Number(b.ct) > 0) c.ct = Math.max(2700, Math.min(6500, Math.round(Number(b.ct))));
+  if (["calida", "neutra", "fria"].includes(b.tone)) c.tone = b.tone;
+  return Object.keys(c).length > 1 ? c : null;
+}
+
+// Si la orden de voz o del asistente vino de un celular, la tele y las luces las ejecuta la tablet
+function forwardDevices(env, ctx, r, scope) {
+  if (scope === "full" || !r.changed) return;
+  const c = r.changed.lights && lightCmd(r.changed.lights);
+  if (c) notify(env, ctx, { type: "lights", id: "li" + Date.now().toString(36), cmd: c }, ["full"]);
+  if (r.changed.tv) notify(env, ctx, { type: "tv", id: "tv" + Date.now().toString(36), action: r.changed.tv.action, arg: String(r.changed.tv.arg || "").slice(0, 80) }, ["full"]);
+}
+
 async function homeSnapshot(env) {
   const safe = (p) => p.catch(() => null);
   const [timers, shopping, notes, garbage, power, warnings, settings, dates, reminders, chores, plants, menu, school, abroad, air, aurora] = await Promise.all([
@@ -166,7 +186,7 @@ async function scopeOf(request, env) {
   if (await P.isGuest(env, key)) return "guest";
   return null;
 }
-const FAMILY_PATHS = /^\/api\/(?:(shopping|notes|config|live|reminders|chores|guests)(\/[a-z0-9]{1,20})?|notes\/voice|notes\/[a-z0-9]{1,20}\/audio|power\/month|power\/readings(\/\d{4}-\d{2})?|dates\/import|chores\/[a-z0-9]{1,20}\/done|(plants|menu|school|abroad|vacation|outdoor|warnings)|plants\/[a-z0-9]{1,20}(\/water)?|menu\/(\d{4}-\d{2}-\d{2}|shop)|devices(\/[a-z0-9_-]{1,20})?|presence|errands(\/[a-z0-9]{1,20})?|receipts(\/[a-z0-9]{1,20})?|recipe(\/photo)?|tv)$/i;
+const FAMILY_PATHS = /^\/api\/(?:(shopping|notes|config|live|reminders|chores|guests)(\/[a-z0-9]{1,20})?|notes\/voice|notes\/[a-z0-9]{1,20}\/audio|power\/month|power\/readings(\/\d{4}-\d{2})?|dates\/import|chores\/[a-z0-9]{1,20}\/done|(plants|menu|school|abroad|vacation|outdoor|warnings)|plants\/[a-z0-9]{1,20}(\/water)?|menu\/(\d{4}-\d{2}-\d{2}|shop)|devices(\/[a-z0-9_-]{1,20})?|presence|errands(\/[a-z0-9]{1,20})?|receipts(\/[a-z0-9]{1,20})?|recipe(\/photo)?|tv|lights)$/i;
 // Invitados: solo la lista de compras y las notas de texto
 const GUEST_PATHS = /^\/api\/(?:shopping(\/[a-z0-9]{1,20})?|notes(\/(?!voice$)[a-z0-9]{1,20})?|config|live)$/;
 
@@ -241,11 +261,13 @@ async function handleApi(request, env, url, ctx) {
     const r = await askAssistant(env, await body(request));
     await addUsage(env, r.neurons);
     if (r.changed && r.changed.home) pushHome(env, ctx);
+    forwardDevices(env, ctx, r, scope);
     return json({ ok: true, ...r });
   }
   if (path === "/api/voice" && method === "POST") {
     const r = await voiceTurn(request, env);
     if (r.changed && r.changed.home) pushHome(env, ctx);
+    forwardDevices(env, ctx, r, scope);
     return json({ ok: true, ...r });
   }
   if (path === "/api/speak" && method === "POST") return speak(request, env, ctx);
@@ -508,6 +530,31 @@ async function handleApi(request, env, url, ctx) {
   if (path === "/api/tv/result" && method === "POST" && scope === "full") {
     const b = await body(request);
     notify(env, ctx, { type: "tvresult", id: String(b.id || "").slice(0, 30), ok: !!b.ok, msg: String(b.msg || "").slice(0, 160) }, ["family"]);
+    return json({ ok: true });
+  }
+
+  // Luces Shelly: la tablet las controla en la red de la casa y reporta su estado; los celulares
+  // mandan órdenes por aquí y el servidor se las pasa a la tablet.
+  if (path === "/api/lights" && method === "GET") {
+    return json({ ok: true, ...((await env.NEXUS_KV.get("lights", "json")) || { bulbs: [] }) });
+  }
+  if (path === "/api/lights" && method === "POST") {
+    const c = lightCmd(await body(request));
+    if (!c) return json({ ok: false, error: "Orden no válida" }, 400);
+    const id = "li" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    notify(env, ctx, { type: "lights", id, cmd: c }, ["full"]);
+    return json({ ok: true, id });
+  }
+  if (path === "/api/lights/state" && method === "POST" && scope === "full") {
+    const b = await body(request);
+    let st = null;
+    if (Array.isArray(b.bulbs)) {
+      st = { at: Date.now(), bulbs: b.bulbs.slice(0, 40).map((x) => ({
+        id: String(x.id || "").slice(0, 40), name: String(x.name || "").slice(0, 40), on: !!x.on, off: !!x.off,
+        brightness: Math.max(0, Math.min(100, Number(x.brightness) || 0)), ct: Number(x.ct) || 0, power: Number(x.power) || 0 })) };
+      await env.NEXUS_KV.put("lights", JSON.stringify(st));
+    }
+    notify(env, ctx, { type: "lightsstate", ...(st || {}), id: b.id ? String(b.id).slice(0, 30) : undefined, ok: b.id ? !!b.ok : undefined, msg: b.msg ? String(b.msg).slice(0, 160) : undefined }, ["family"]);
     return json({ ok: true });
   }
 
