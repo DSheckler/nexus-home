@@ -205,6 +205,7 @@
         }),
         h("div", { class: "lights-foot" },
           h("button", { class: "btn ghost", type: "button", onclick: openSetup }, "Nombrar ampolletas"),
+          window.NexusHome.openHouse ? h("button", { class: "btn ghost", type: "button", onclick: () => window.NexusHome.openHouse() }, "Ver en el plano") : null,
           h("button", { class: "btn ghost", type: "button", onclick: () => { status.textContent = "Buscando luces en la red…"; scan().then(() => { status.textContent = `Encontré ${bulbs.length} luces.`; }).catch((e) => { status.textContent = e.message; }); } }, "Buscar de nuevo")));
     }
     listeners.push(() => { if (!box.isConnected) return false; draw(); });
@@ -237,6 +238,114 @@
       h("button", { class: "btn ghost", type: "button", onclick: open }, "‹ Volver a las luces"));
   }
 
+  // ---------- luces en el plano de la casa ----------
+  // Cada ampolleta va donde se dejó a mano (plan.marks[id]); si no, dentro de la habitación con su
+  // mismo nombre; y si no, en la fila «Sin ubicar» bajo el plano.
+  const SVGNS = "http://www.w3.org/2000/svg";
+  function sv(tag, attrs, text) {
+    const e = document.createElementNS(SVGNS, tag);
+    for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  const roomAt = (plan, x, y) => (plan.rooms || []).find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+
+  function layout(plan) {
+    const W = plan.width || 100, H = plan.height || 60, marks = plan.marks || {};
+    const pos = new Map(), byRoom = new Map(), tray = [];
+    for (const b of bulbs) {
+      if (marks[b.id]) { pos.set(b.id, { x: marks[b.id].x, y: marks[b.id].y }); continue; }
+      const r = (plan.rooms || []).find((x) => b.name && fold(x.name) === fold(b.name));
+      if (r) { if (!byRoom.has(r)) byRoom.set(r, []); byRoom.get(r).push(b); } else tray.push(b);
+    }
+    for (const [r, bs] of byRoom) {
+      const cols = Math.ceil(Math.sqrt(bs.length)), rows = Math.ceil(bs.length / cols);
+      bs.forEach((b, i) => pos.set(b.id, { x: r.x + r.w * ((i % cols) + 0.5) / cols, y: r.y + 5 + (r.h - 6) * (Math.floor(i / cols) + 0.5) / rows }));
+    }
+    const perRow = Math.max(1, Math.floor((W - 4) / 10));
+    tray.forEach((b, i) => pos.set(b.id, { x: 7 + (i % perRow) * 10, y: H + 9 + Math.floor(i / perRow) * 11, tray: true }));
+    const trayH = tray.length ? 6 + Math.ceil(tray.length / perRow) * 11 : 0;
+    return { pos, W, H, trayH };
+  }
+
+  // Vista del plano con las luces. onSave(plan) guarda las posiciones.
+  function planView(plan, onSave) {
+    const h = N.h;
+    let edit = false;
+    const wrap = h("div", { class: "plan-wrap" });
+    const hint = h("p", { class: "sheet-sub plan-hint" });
+    const editBtn = h("button", { class: "btn ghost", type: "button" });
+    editBtn.addEventListener("click", () => { edit = !edit; draw(); });
+
+    function draw() {
+      const { pos, W, H, trayH } = layout(plan);
+      const svg = sv("svg", { viewBox: `0 0 ${W} ${H + trayH}`, class: "plan" + (edit ? " editing" : ""), role: "img", "aria-label": "Plano de la casa con las luces" });
+      for (const r of plan.rooms || []) {
+        svg.append(sv("rect", { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.8, class: "room" }));
+        svg.append(sv("text", { x: r.x + 1.6, y: r.y + 3.4, class: "room-name" }, r.name));
+      }
+      if (trayH) svg.append(sv("text", { x: 2, y: H + 3.6, class: "room-name" }, edit ? "Sin ubicar: arrástralas a su lugar" : "Sin ubicar"));
+      bulbs.forEach((b, i) => {
+        const p = pos.get(b.id);
+        if (!p) return;
+        const room = p.tray ? null : roomAt(plan, p.x, p.y);
+        // Nombre solo si no es el de la habitación (o el número al ubicarlas)
+        const label = edit ? String(i + 1) : (!b.name ? String(i + 1) : room && fold(room.name) === fold(b.name) ? "" : b.name);
+        const g = sv("g", { class: "lamp" + (b.on && !b.off ? " on" : "") + (b.off ? " off" : ""), transform: `translate(${p.x} ${p.y})`, role: "button", tabindex: "0", "aria-label": (b.name || "Ampolleta " + (i + 1)) + (b.on ? ", prendida" : ", apagada") });
+        g.append(sv("circle", { r: 4.2, class: "halo" }), sv("circle", { r: 2.2, class: "dot" }));
+        if (label) g.append(sv("text", { y: 6.4, class: "lamp-name" }, label));
+        attach(g, svg, b, p, H);
+        svg.append(g);
+      });
+      editBtn.textContent = edit ? "Listo" : "Ubicar luces";
+      hint.textContent = !bulbs.length ? "Todavía no hay luces. Se buscan solas en la red." :
+        edit ? "Arrastra cada luz a su lugar. Tócala para que parpadee y saber cuál es. Si no tiene nombre, toma el de la habitación." :
+          "Toca una luz para prenderla o apagarla.";
+      wrap.replaceChildren(hint, svg, h("div", { class: "plan-tools" }, editBtn));
+    }
+
+    function attach(g, svg, b, p, H) {
+      let start = null, moved = false;
+      const toPlan = (e) => { const m = svg.getScreenCTM(); const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; return pt.matrixTransform(m.inverse()); };
+      g.addEventListener("pointerdown", (e) => {
+        if (!edit) return;
+        e.preventDefault();
+        start = toPlan(e); moved = false;
+        g.setPointerCapture(e.pointerId);
+      });
+      g.addEventListener("pointermove", (e) => {
+        if (!edit || !start) return;
+        const q = toPlan(e);
+        if (Math.hypot(q.x - start.x, q.y - start.y) > 1.5) moved = true;
+        if (moved) g.setAttribute("transform", `translate(${q.x} ${q.y})`);
+      });
+      g.addEventListener("pointerup", async (e) => {
+        if (!edit || !start) return;
+        const q = toPlan(e); start = null;
+        if (!moved) { cmd(b.ip, "identify", "").catch((err) => N.toast(err.message)); return; }
+        plan.marks = plan.marks || {};
+        if (q.y > H) delete plan.marks[b.id]; // de vuelta a «sin ubicar»
+        else plan.marks[b.id] = { x: Math.round(q.x * 10) / 10, y: Math.round(q.y * 10) / 10 };
+        const room = q.y <= H ? roomAt(plan, q.x, q.y) : null;
+        try {
+          await onSave(plan);
+          if (room && !b.name) await rename(b, room.name);
+        } catch (err) { N.toast(err.message); }
+        draw();
+      });
+      g.addEventListener("click", () => {
+        if (edit) return;
+        if (b.off) return N.toast("Esa luz no responde");
+        b.on = !b.on; draw();
+        apply({ target: b.id, on: b.on }).catch((err) => { N.toast(err.message); });
+      });
+    }
+
+    listeners.push(() => { if (!wrap.isConnected) return false; if (!edit) draw(); });
+    draw();
+    return wrap;
+  }
+
   function init(ctx) {
     N = ctx;
     if (!bridge()) return;
@@ -246,5 +355,5 @@
     setInterval(() => { scan().catch(() => {}); }, 30 * 60 * 1000);
   }
 
-  window.NexusLights = { init, done, scan, apply, poll, open, fromVoice, fromPhone, groups, onCount, list: () => bulbs.slice(), available: () => !!bridge() };
+  window.NexusLights = { init, planView, done, scan, apply, poll, open, fromVoice, fromPhone, groups, onCount, list: () => bulbs.slice(), available: () => !!bridge() };
 })();

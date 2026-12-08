@@ -23,7 +23,7 @@ import { handlePush, startWatches, ensureWatches, watchStatus } from "./gcalpush
 export { HomeHub } from "./hub.js";
 
 // Cambiar en cada publicación: la tablet se recarga sola al detectarlo.
-const VERSION = "1.31.2";
+const VERSION = "1.32.0";
 
 // Todo lo de la casa en una sola petición para el panel
 // Orden de luces validada: { target, on?, toggle?, brightness?, ct?, tone? }

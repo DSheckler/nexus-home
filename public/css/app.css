@@ -1007,3 +1007,8 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 .light-setup { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; }
 .light-setup .ed-input { flex: 1; min-width: 0; font-size: 1.9rem; }
 .light-num { width: 3rem; text-align: center; font-size: 1.8rem; color: var(--muted); }
+.plan-wrap .plan-hint { margin: .4rem 0 0; }
+.plan-tools { display: flex; justify-content: flex-end; margin-top: .6rem; }
+.plan.editing .lamp { cursor: grab; touch-action: none; }
+.plan.editing .lamp .dot { stroke: var(--sun); stroke-width: .7; }
+.plan .lamp .halo { pointer-events: all; }

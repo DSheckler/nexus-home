@@ -1045,8 +1045,14 @@
     const body = [];
     if (plan && plan.rooms && plan.rooms.length) {
       sheet.firstChild.classList.add("wide");
-      body.push(N.h("p", { class: "sheet-sub" }, j && j.devices.length ? "Toca una luz para encenderla o apagarla." : "Plano listo. Las luces aparecerán aquí cuando conectes dispositivos Shelly."));
-      body.push(floorPlan(plan, (j && j.devices) || []));
+      const L = window.NexusLights;
+      if (L && L.available()) {
+        // Luces Shelly locales sobre el plano (la tablet guarda dónde está cada una)
+        body.push(L.planView(plan, (p) => N.api("/api/floorplan", { method: "PUT", body: { plan: p } })));
+      } else {
+        body.push(N.h("p", { class: "sheet-sub" }, j && j.devices.length ? "Toca una luz para encenderla o apagarla." : "Plano listo. Las luces aparecerán aquí cuando conectes dispositivos Shelly."));
+        body.push(floorPlan(plan, (j && j.devices) || []));
+      }
       sheet.firstChild.replaceChildren(sheet.firstChild.firstChild, ...body, houseExtras(), guestButton());
       return;
     }
