@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#e9eef6" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0b1428" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -21,6 +21,9 @@
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; background: var(--bg); color: var(--text); }
+    /* Como una app: sin zoom con doble toque ni pellizco y sin resaltar al tocar */
+    html { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+    button, a, label, input, select { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
     body {
       font: 17px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       padding: env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 24px);
@@ -126,6 +129,10 @@
     .lt-head { display: flex; align-items: center; gap: 10px; }
     .lt-name { flex: 1; min-width: 0; display: flex; flex-direction: column; font-weight: 600; }
     .lt-name small { font-weight: 400; color: var(--muted); font-size: 13px; }
+    .lt-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .lt-chip { min-width: 52px; min-height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-size: 14px; }
+    .lt-chip.on { background: #e8b86a; border-color: #e8b86a; color: #1b1406; font-weight: 600; }
+    .lt-chip.lost { opacity: .45; }
     .lt-sl { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--muted); }
     .lt-sl span:first-child { min-width: 46px; }
     .lt-sl input { flex: 1; accent-color: #d9a24a; height: 28px; }
@@ -1088,6 +1095,7 @@
           groups.get(name).push(b);
         }
         const list = [...groups.entries()].sort((a, b) => (a[0] === "Sin nombre") - (b[0] === "Sin nombre") || a[0].localeCompare(b[0], "es"));
+        if (bulbs.length && /^(Las luces las controla|Todavía no hay luces|$)/.test($("ltState").textContent.trim())) $("ltState").textContent = "Toca una habitación para prenderla o apagarla, o cada número para una sola ampolleta.";
         $("ltList").replaceChildren(...list.map(([name, bs]) => {
           const on = bs.filter((b) => b.on && !b.off).length;
           const ref = bs.find((b) => b.on) || bs[0];
@@ -1100,6 +1108,22 @@
           t.type = "button";
           t.addEventListener("click", () => ltSend({ target, on: !on }, t));
           head.append(nm, t);
+          // Una por una: cada ampolleta de la habitación tiene su botón
+          let chips = null;
+          if (bs.length > 1) {
+            chips = el("div", "lt-chips");
+            const fold = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+            for (const b of bs.slice().sort((x, y) => (x.name || "").localeCompare(y.name || "", "es", { numeric: true }))) {
+              const full = (b.name || "").trim();
+              const lbl = full && fold(full).startsWith(fold(name)) ? full.slice(name.length).trim() || full : full || "?";
+              const c = el("button", "lt-chip" + (b.on && !b.off ? " on" : "") + (b.off ? " lost" : ""), lbl);
+              c.type = "button";
+              c.setAttribute("aria-pressed", b.on && !b.off ? "true" : "false");
+              c.setAttribute("aria-label", (full || name) + (b.off ? ", sin conexión" : b.on ? ", encendida" : ", apagada"));
+              c.addEventListener("click", () => ltSend({ target: b.id, on: !(b.on && !b.off) }, c));
+              chips.append(c);
+            }
+          }
           const sl = (label, attrs, key, end) => {
             const w = el("label", "lt-sl"); const i = document.createElement("input");
             Object.assign(i, { type: "range", ...attrs });
@@ -1107,7 +1131,7 @@
             w.append(el("span", "", label), i); if (end) w.append(el("span", "", end));
             return w;
           };
-          row.append(head,
+          row.append(head, ...(chips ? [chips] : []),
             sl("Brillo", { min: 1, max: 100, value: ref.brightness || 100 }, "brightness"),
             sl("Cálida", { min: 2700, max: 6500, step: 100, value: ref.ct || 2700 }, "ct", "Fría"));
           return row;
