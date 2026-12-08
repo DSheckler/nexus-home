@@ -217,7 +217,7 @@
   // Nombrar: cada ampolleta parpadea para saber cuál es; las del mismo lugar llevan el mismo nombre
   function openSetup() {
     const h = N.h;
-    const rooms = [...new Set(["Cocina", "Living", "Comedor", "Dormitorio", "Pieza", "Baño", "Pasillo", "Entrada", ...bulbs.map((b) => b.name).filter(Boolean)])];
+    const rooms = [...new Set(["Cocina", "Salón", "Dormitorio 1", "Dormitorio 2", "Recibidor", "Baño", "Comedor", "Pasillo", ...bulbs.map((b) => b.name).filter(Boolean)])];
     const dl = h("datalist", { id: "lightRooms" }, ...rooms.map((r) => h("option", { value: r })));
     const status = h("p", { class: "sheet-sub" }, "Toca «Parpadear» para ver cuál es y escribe dónde está. Las que tengan el mismo nombre se prenden juntas.");
     const rows = bulbs.map((b, i) => {
