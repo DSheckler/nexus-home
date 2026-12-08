@@ -23,7 +23,7 @@ import { handlePush, startWatches, ensureWatches, watchStatus } from "./gcalpush
 export { HomeHub } from "./hub.js";
 
 // Cambiar en cada publicación: la tablet se recarga sola al detectarlo.
-const VERSION = "1.32.4";
+const VERSION = "1.33.0";
 
 // Todo lo de la casa en una sola petición para el panel
 // Orden de luces validada: { target, on?, toggle?, brightness?, ct?, tone? }
@@ -550,7 +550,7 @@ async function handleApi(request, env, url, ctx) {
     let st = null;
     if (Array.isArray(b.bulbs)) {
       st = { at: Date.now(), bulbs: b.bulbs.slice(0, 40).map((x) => ({
-        id: String(x.id || "").slice(0, 40), name: String(x.name || "").slice(0, 40), on: !!x.on, off: !!x.off,
+        id: String(x.id || "").slice(0, 40), name: String(x.name || "").slice(0, 40), room: String(x.room || "").slice(0, 40), on: !!x.on, off: !!x.off,
         brightness: Math.max(0, Math.min(100, Number(x.brightness) || 0)), ct: Number(x.ct) || 0, power: Number(x.power) || 0 })) };
       await env.NEXUS_KV.put("lights", JSON.stringify(st));
     }

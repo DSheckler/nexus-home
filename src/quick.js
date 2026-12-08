@@ -60,10 +60,16 @@ async function lightTarget(env, raw) {
   const r = String(raw || "").replace(/^(la|el|los|las) /, "").trim();
   if (!r || /^(todas?|todo|toda la casa|la casa|casa)$/.test(r)) return { target: "all", label: "las luces", bulbs };
   const f = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const rooms = [...new Set(bulbs.map((b) => b.room).filter(Boolean))];
   const names = [...new Set(bulbs.map((b) => b.name).filter(Boolean))];
-  const hit = names.find((n) => f(n) === r) || names.find((n) => f(n).includes(r) || r.includes(f(n)));
-  if (!hit) return { err: `No encuentro una luz llamada «${originalTail(ORIGINAL.text, r) || r}».` + (names.length ? ` Las que tengo son: ${names.join(", ")}.` : " Pónganles nombre en Casa → Luces.") };
-  const mine = bulbs.filter((b) => b.name === hit);
+  const room = rooms.find((n) => f(n) === r);
+  if (room) {
+    const mine = bulbs.filter((b) => b.room === room);
+    return { target: room, label: (mine.length > 1 ? "las luces de " : "la luz de ") + room, bulbs: mine };
+  }
+  const hit = names.find((n) => f(n) === r) || rooms.find((n) => f(n).includes(r) || r.includes(f(n))) || names.find((n) => f(n).includes(r) || r.includes(f(n)));
+  if (!hit) return { err: `No encuentro una luz llamada «${originalTail(ORIGINAL.text, r) || r}».` + (rooms.length || names.length ? ` Las que tengo son: ${(rooms.length ? rooms : names).join(", ")}.` : " Pónganles nombre en Casa → Luces.") };
+  const mine = bulbs.filter((b) => b.name === hit || b.room === hit);
   return { target: hit, label: (mine.length > 1 ? "las luces de " : "la luz de ") + hit, bulbs: mine };
 }
 
@@ -457,6 +463,18 @@ const INTENTS = [
     re: /^(a que hora (suena|sonara) (la|mi|el) (alarma|despertador)( manana)?|cuando suena (la|mi|el) (alarma|despertador)( manana)?|tengo (alguna )?alarma( puesta)?( para)?( manana)?|hay (alguna )?alarma( puesta)?( para)?( manana)?|a que hora me (despierto|levanto)( manana)?)$/,
     run: async (m, env) => nextAlarmText(env),
   },
+  // Al final: "apaga la cocina 2", "prende el salón" (solo si es una habitación o luz que existe)
+  { re: /^(prende|prender|enciende|encender|apaga|apagar) (la |el |los |las )?(.+)$/, run: async (m, env, changed) => {
+    const st = await env.NEXUS_KV.get("lights", "json");
+    const bulbs = (st && st.bulbs) || [];
+    const f = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+    if (!bulbs.some((b) => f(b.room) === m[3] || f(b.name) === m[3])) return null;
+    const t = await lightTarget(env, m[3]);
+    if (t.err) return null;
+    const on = !/^apag/.test(m[1]);
+    changed.lights = { target: t.target, on };
+    return `${on ? "Prendiendo" : "Apagando"} ${t.label}.`;
+  } },
 ];
 
 function parseDuration(text) {

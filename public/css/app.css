@@ -988,7 +988,10 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 /* Luces Shelly */
 .pill.lights { --ic-bg: rgba(255, 255, 255, .08); --ic-fg: var(--muted); }
 .pill.lights.lit { border-color: rgba(232, 184, 106, .8); background: rgba(232, 184, 106, .22); --ic-bg: rgba(232, 184, 106, .35); --ic-fg: #f3d29a; }
-.lights-list { display: flex; flex-direction: column; gap: 1.2rem; }
+.lights-list { display: flex; flex-direction: column; gap: 1.2rem; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: .4rem; }
+.light-bulbs { display: flex; flex-wrap: wrap; gap: .8rem; margin-top: 1rem; }
+.light-chip { min-width: 5.6rem; height: 4.4rem; padding: 0 1.4rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); font: inherit; font-size: 1.7rem; }
+.light-chip.on { background: rgba(232, 184, 106, .3); border-color: rgba(232, 184, 106, .8); color: var(--text); }
 .lights-all { display: flex; gap: 1rem; }
 .lights-all .btn { flex: 1; }
 .light-row { padding: 1.4rem 1.6rem; border: 1px solid var(--line); border-radius: 1.6rem; }

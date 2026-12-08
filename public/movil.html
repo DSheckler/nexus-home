@@ -1068,7 +1068,7 @@
         if (document.activeElement && document.activeElement.closest("#ltList")) return; // no mover el control que se está usando
         const groups = new Map();
         for (const b of bulbs) {
-          const name = (b.name || "").trim() || "Sin nombre";
+          const name = b.room || (b.name || "").trim() || "Sin nombre";
           if (!groups.has(name)) groups.set(name, []);
           groups.get(name).push(b);
         }

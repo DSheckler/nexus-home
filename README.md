@@ -59,7 +59,8 @@ Runs entirely on Cloudflare's free tier. Built for Sweden (SMHI warnings, SE1–
   la TV Box) y la tablet responde si funcionó. Encender sigue siendo con el control: en reposo la TV Box se desconecta.
 - **Luces Shelly** (app Android 2.1): la tablet busca sola las ampolletas Shelly Gen2/Gen3 de la red (probado con Duo Bulb
   Gen3) y les habla con su API local, sin nube ni claves. Cada ampolleta guarda su nombre (Casa → Luces → Nombrar
-  ampolletas, con «Parpadear» para saber cuál es); las que tienen el mismo nombre se controlan juntas. Prender/apagar,
+  ampolletas, con «Parpadear» para saber cuál es). La habitación sale del plano (Casa → Ubicar luces: al arrastrarlas
+  se numeran solas, «Cocina 1», «Cocina 2»…) y las de una habitación se controlan juntas o una por una. Prender/apagar,
   brillo y tono (cálida a fría), una píldora arriba con cuántas hay prendidas y por voz: «Oye NEXUS, apaga la luz de la
   cocina», «luces al 30 %», «luz cálida en el living», «¿qué luces están prendidas?». Desde el celular, pestaña **Luces**:
   la orden pasa por el servidor a la tablet. La app solo envía órdenes fijas y solo a direcciones privadas; el estado

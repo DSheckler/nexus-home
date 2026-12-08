@@ -1,6 +1,7 @@
 // NEXUS Home - luces Shelly de la casa (API local, sin nube ni claves).
 // La app de la tablet busca las ampolletas en la red y les habla directo. Cada ampolleta guarda
-// su propio nombre (por ejemplo «Cocina»); las que tienen el mismo nombre forman un grupo.
+// su propio nombre (por ejemplo «Cocina 2»). La habitación sale de dónde está en el plano; si no
+// está ubicada, del nombre. Las de una misma habitación se controlan juntas o una por una.
 // Los celulares mandan las órdenes por el servidor y la tablet las ejecuta.
 (function () {
   "use strict";
@@ -13,6 +14,38 @@
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(bulbs)); } catch { /* */ } };
   const fold = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
   const TONES = { calida: 2700, neutra: 4000, fria: 6500 };
+
+  // Plano de la casa (copia local, para saber en qué habitación está cada ampolleta)
+  const PKEY = "nexus.floorplan";
+  let plan = (() => { try { return JSON.parse(localStorage.getItem(PKEY) || "null"); } catch { return null; } })();
+  const savePlan = (p) => { plan = p; try { localStorage.setItem(PKEY, JSON.stringify(p)); } catch { /* */ } };
+  const roomAt = (p, x, y) => ((p && p.rooms) || []).find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+  // «Cocina 2» → «Cocina»; «Dormitorio 2 A» → «Dormitorio 2»
+  const baseName = (n) => String(n || "").replace(/ (\d{1,2}|[A-Z])$/, "").trim();
+  function roomOf(b) {
+    const m = plan && plan.marks && plan.marks[b.id];
+    if (m) { const r = roomAt(plan, m.x, m.y); if (r) return r.name; }
+    const rooms = (plan && plan.rooms) || [];
+    const r = rooms.find((x) => fold(x.name) === fold(b.name)) || rooms.find((x) => b.name && fold(x.name) === fold(baseName(b.name)));
+    return r ? r.name : "";
+  }
+  // Nombre puesto por NEXUS (vacío o de una habitación): se puede renumerar; uno propio («Lámpara de pie») no se toca
+  const isAuto = (name) => !name || ((plan && plan.rooms) || []).some((r) => fold(r.name) === fold(name) || fold(r.name) === fold(baseName(name)));
+  // Numera las ampolletas de cada habitación según su posición (de arriba abajo, de izquierda a derecha)
+  async function renumber(rooms) {
+    if (!plan) return;
+    const list = rooms || (plan.rooms || []).map((r) => r.name);
+    for (const room of new Set(list.filter(Boolean))) {
+      const mine = bulbs.filter((b) => roomOf(b) === room && isAuto(b.name));
+      const at = (b) => (plan.marks || {})[b.id] || { x: 999, y: 999 };
+      mine.sort((a, b) => at(a).y - at(b).y || at(a).x - at(b).x);
+      const letters = /\d$/.test(room);
+      for (let i = 0; i < mine.length; i++) {
+        const want = mine.length === 1 ? room : room + " " + (letters ? String.fromCharCode(65 + i) : i + 1);
+        if (mine[i].name !== want) await rename(mine[i], want);
+      }
+    }
+  }
 
   // Respuesta de la app: done(id, ok, texto)
   function done(id, ok, text) {
@@ -52,11 +85,11 @@
     return scanning;
   }
 
-  // Grupos por nombre; las sin nombre van juntas en «Sin nombre»
+  // Grupos por habitación (o por nombre si no está en el plano); las sin nombre van juntas
   function groups() {
     const m = new Map();
-    for (const b of bulbs) {
-      const name = (b.name || "").trim() || "Sin nombre";
+    for (const b of bulbs.slice().sort((a, c) => (a.name || "").localeCompare(c.name || "", "es", { numeric: true }))) {
+      const name = roomOf(b) || (b.name || "").trim() || "Sin nombre";
       const k = fold(name);
       if (!m.has(k)) m.set(k, { name, bulbs: [] });
       m.get(k).bulbs.push(b);
@@ -69,6 +102,8 @@
     const f = fold(t);
     const byId = bulbs.filter((b) => b.id === t);
     if (byId.length) return byId;
+    const byRoom = bulbs.filter((b) => fold(roomOf(b)) === f);
+    if (byRoom.length) return byRoom;
     let hit = bulbs.filter((b) => fold(b.name) === f);
     if (!hit.length) hit = bulbs.filter((b) => b.name && (fold(b.name).includes(f) || f.includes(fold(b.name))));
     return hit;
@@ -138,7 +173,7 @@
   // Avisa al servidor (para los celulares y la voz) solo si algo cambió
   function report(extra) {
     if (!N || !bridge()) return;
-    const list = bulbs.map((b) => ({ id: b.id, name: b.name || "", on: !!b.on, brightness: b.brightness || 0, ct: b.ct || 0, power: Math.round((b.power || 0) * 10) / 10, off: !!b.off }));
+    const list = bulbs.map((b) => ({ id: b.id, name: b.name || "", room: roomOf(b), on: !!b.on, brightness: b.brightness || 0, ct: b.ct || 0, power: Math.round((b.power || 0) * 10) / 10, off: !!b.off }));
     const key = JSON.stringify(list);
     if (!extra && key === lastReport) return;
     lastReport = key;
@@ -200,6 +235,11 @@
                 h("small", {}, n === 1 ? (on ? `Encendida · ${ref.brightness} %` : (g.bulbs[0].off ? "Sin conexión" : "Apagada")) : `${on} de ${n} encendidas`)),
               h("button", { class: "btn light-toggle" + (on ? " primary" : ""), type: "button",
                 onclick: () => send({ on: !on }).then(() => { status.textContent = ""; }).catch((e) => { status.textContent = e.message; }) }, on ? "Apagar" : "Prender")),
+            n > 1 ? h("div", { class: "light-bulbs" }, ...g.bulbs.map((b) => {
+              const lbl = fold(b.name).startsWith(fold(g.name)) ? b.name.slice(g.name.length).trim() || b.name : b.name || "?";
+              return h("button", { class: "light-chip" + (b.on && !b.off ? " on" : ""), type: "button", title: b.name,
+                onclick: () => apply({ target: b.id, on: !b.on }).catch((e) => { status.textContent = e.message; }) }, lbl);
+            })) : null,
             h("label", { class: "light-slider" }, h("span", {}, "Brillo"), bri),
             h("label", { class: "light-slider" }, h("span", {}, "Cálida"), ct, h("span", {}, "Fría")));
         }),
@@ -234,7 +274,7 @@
       });
       return h("div", { class: "light-setup" }, h("span", { class: "light-num" }, String(i + 1)), blink, input, ok);
     });
-    window.NexusHome.openSheet("Nombrar ampolletas", status, dl, ...rows,
+    window.NexusHome.openSheet("Nombrar ampolletas", status, dl, h("div", { class: "lights-list" }, ...rows),
       h("button", { class: "btn ghost", type: "button", onclick: open }, "‹ Volver a las luces"));
   }
 
@@ -248,7 +288,6 @@
     if (text != null) e.textContent = text;
     return e;
   }
-  const roomAt = (plan, x, y) => (plan.rooms || []).find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
 
   function layout(plan) {
     const W = plan.width || 100, H = plan.height || 60, marks = plan.marks || {};
@@ -271,6 +310,7 @@
   // Vista del plano con las luces. onSave(plan) guarda las posiciones.
   function planView(plan, onSave) {
     const h = N.h;
+    savePlan(plan);
     let edit = false;
     const wrap = h("div", { class: "plan-wrap" });
     const hint = h("p", { class: "sheet-sub plan-hint" });
@@ -293,7 +333,8 @@
         if (!p) return;
         const room = p.tray ? null : roomAt(plan, p.x, p.y);
         // Nombre solo si no es el de la habitación (o el número al ubicarlas)
-        const label = edit ? String(i + 1) : (!b.name ? String(i + 1) : room && fold(room.name) === fold(b.name) ? "" : b.name);
+        // Solo lo que distingue a la ampolleta dentro de su habitación («2» en «Cocina 2»)
+        const label = edit ? String(i + 1) : !b.name ? String(i + 1) : room && fold(b.name).startsWith(fold(room.name)) ? b.name.slice(room.name.length).trim() : b.name;
         const g = sv("g", { class: "lamp" + (b.on && !b.off ? " on" : "") + (b.off ? " off" : ""), transform: `translate(${p.x} ${p.y})`, role: "button", tabindex: "0", "aria-label": (b.name || "Ampolleta " + (i + 1)) + (b.on ? ", prendida" : ", apagada") });
         g.append(sv("circle", { r: 4.2, class: "halo" }), sv("circle", { r: 2.2, class: "dot" }));
         if (label) g.append(sv("text", { y: 6.4, class: "lamp-name" }, label));
@@ -327,12 +368,15 @@
         const q = toPlan(e); start = null;
         if (!moved) { cmd(b.ip, "identify", "").catch((err) => N.toast(err.message)); return; }
         plan.marks = plan.marks || {};
+        const before = roomOf(b);
         if (q.y > H) delete plan.marks[b.id]; // de vuelta a «sin ubicar»
         else plan.marks[b.id] = { x: Math.round(q.x * 10) / 10, y: Math.round(q.y * 10) / 10 };
         const room = q.y <= H ? roomAt(plan, q.x, q.y) : null;
         try {
           await onSave(plan);
-          if (room && !b.name) await rename(b, room.name);
+          savePlan(plan);
+          // Toma el nombre de la habitación nueva y se renumeran las dos habitaciones
+          await renumber([before, room && room.name]);
         } catch (err) { N.toast(err.message); }
         draw();
       });
@@ -355,8 +399,10 @@
     // Primera búsqueda al abrir y estado real cada minuto; búsqueda completa cada 30 min
     setTimeout(() => { (bulbs.length ? poll() : scan()).catch(() => {}); }, 8000);
     pollTimer = setInterval(() => { poll().catch(() => {}); }, 60 * 1000);
-    setInterval(() => { scan().catch(() => {}); }, 30 * 60 * 1000);
+    setInterval(() => { scan().catch(() => {}); loadPlan(); }, 30 * 60 * 1000);
+    loadPlan();
   }
+  function loadPlan() { N.api("/api/floorplan").then((r) => { if (r && r.plan) { savePlan(r.plan); changed(); } }).catch(() => {}); }
 
-  window.NexusLights = { init, planView, done, scan, apply, poll, open, fromVoice, fromPhone, groups, onCount, list: () => bulbs.slice(), available: () => !!bridge() };
+  window.NexusLights = { init, planView, renumber, roomOf, done, scan, apply, poll, open, fromVoice, fromPhone, groups, onCount, list: () => bulbs.slice(), available: () => !!bridge() };
 })();
