@@ -1,3 +1,4 @@
+import { energySummary } from "./lightenergy.js";
 // Respuestas directas sin IA para las preguntas más habituales.
 // Son instantáneas y no gastan cuota. Si la frase no encaja claramente, devuelve null
 // y responde el asistente con IA como siempre.
@@ -175,6 +176,12 @@ const INTENTS = [
     const tone = /^(calida|amarilla)/.test(m[5]) ? "calida" : /^(fria|blanca)/.test(m[5]) ? "fria" : "neutra";
     changed.lights = { target: t.target, tone };
     return `Luz ${{ calida: "cálida", fria: "fría", neutra: "neutra" }[tone]} ${t.target === "all" ? "en toda la casa" : "en " + t.target}.`;
+  } },
+  { re: /^(cuanto|que) (gastan|consumen|cuestan|gasto|consumo) (de )?(las )?(luces|ampolletas)( este mes| hoy)?$|^(cuanto|que) (gasto|consumo) (de luz )?(tienen|hacen) las (luces|ampolletas)$/, run: async (m, env) => {
+    const e = await energySummary(env);
+    if (!e) return "Todavía no tengo datos del consumo de las ampolletas. La tablet los manda cada media hora.";
+    const f = (x) => String(Math.round(x * 100) / 100).replace(".", ",");
+    return `Las ampolletas llevan ${f(e.month.kwh)} kilovatios hora este mes, unas ${f(e.month.kr)} coronas. Hoy, ${f(e.today.kr)} coronas.`;
   } },
   { re: /^(que|cuales) luces (hay )?(estan )?(prendidas|encendidas)$|^hay (alguna )?luz (prendida|encendida)$/, run: async (m, env) => {
     const st = await env.NEXUS_KV.get("lights", "json");

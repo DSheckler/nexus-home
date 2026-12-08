@@ -595,9 +595,9 @@ body.night .topline { display: none; }
   border: 1px solid var(--glass-edge);
   border-radius: var(--r-lg);
   padding: 3.2rem 3.6rem;
-  overflow: hidden;
+  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
 }
-.sheet-head { display: flex; align-items: center; justify-content: space-between; }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 3; background: var(--panel-solid); margin: -3.2rem -3.6rem 0; padding: 3.2rem 3.6rem 1rem; flex: none; }
 .sheet-head h2 { margin: 0; font-size: 3.2rem; font-weight: 500; flex: 1; }
 .sheet-head .back { margin-right: 1.6rem; }
 .notice-list { list-style: none; margin: 1rem 0 0; padding: 0; }
@@ -993,6 +993,10 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 .light-chip { min-width: 5.6rem; height: 4.4rem; padding: 0 1.4rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); font: inherit; font-size: 1.7rem; }
 .light-chip.on { background: rgba(232, 184, 106, .3); border-color: rgba(232, 184, 106, .8); color: var(--text); }
 .lights-all { display: flex; gap: 1rem; }
+.lights-energy { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 1rem; margin: 0 0 1.4rem; flex: none; }
+.lights-energy > div { display: flex; flex-direction: column; gap: .2rem; padding: 1rem 1.2rem; border-radius: 1.2rem; background: var(--chip, rgba(127,127,127,.12)); }
+.lights-energy small { opacity: .7; font-size: 1.15rem; }
+.lights-energy b { font-size: 2rem; font-variant-numeric: tabular-nums; }
 .lights-all .btn { flex: 1; }
 .light-row { padding: 1.4rem 1.6rem; border: 1px solid var(--line); border-radius: 1.6rem; }
 .light-row.on { border-color: rgba(232, 184, 106, .7); background: rgba(232, 184, 106, .1); }

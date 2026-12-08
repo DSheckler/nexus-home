@@ -29,7 +29,7 @@
     header { display: flex; align-items: baseline; justify-content: space-between; padding: 18px 0 10px; }
     h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -.01em; }
     .who { font-size: 15px; color: var(--muted); background: none; border: 0; padding: 4px 0; }
-    .tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); overflow-x: auto; scrollbar-width: none; gap: 6px; background: var(--line); padding: 4px; border-radius: 12px; margin: 6px 0 18px; }
+    .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px 6px; background: var(--line); padding: 4px; border-radius: 12px; margin: 6px 0 18px; }
     .tabs button { border: 0; border-radius: 9px; padding: 9px 8px; font-size: 14px !important; font: inherit; font-weight: 500; background: transparent; color: var(--text); }
     .tabs button[aria-selected="true"] { background: var(--panel); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
     .panel { background: var(--panel); border-radius: 16px; overflow: hidden; }
@@ -411,6 +411,7 @@
         <button class="btn off" type="button" id="ltAllOff">Apagar todas</button>
       </div>
       <div id="ltList"></div>
+      <p class="meta2" id="ltUse"></p>
       <p class="meta2 tv-state" id="ltState">Las luces las controla la tablet de la cocina.</p>
     </section>
 
@@ -864,7 +865,13 @@
       }
       function renderDevices(j) {
         const box = $("hDevices"); box.replaceChildren();
-        if (!j || !j.configured || !j.devices || !j.devices.length) { box.append(el("p", "meta2", "Aún no hay dispositivos. Cuando tengan luces o enchufes Shelly, se controlan desde aquí.")); return; }
+        if (!j || !j.configured || !j.devices || !j.devices.length) {
+          // Las ampolletas Shelly las controla la tablet: están en la pestaña Luces
+          const go = el("button", "ghost-btn", "Ir a Luces"); go.type = "button";
+          go.addEventListener("click", () => { tab("lights"); scrollTo(0, 0); });
+          const p = el("p", "meta2", "Las ampolletas se controlan en la pestaña Luces. ");
+          box.append(p, go); return;
+        }
         for (const d of j.devices) {
           const row = el("div", "h-row");
           const txt = el("span", "grow", d.name);
@@ -1060,8 +1067,16 @@
       const ltWait = new Map();
       let ltBulbs = [];
       async function loadLights() {
-        try { const j = await api("/api/lights"); renderLights(j.bulbs || []); }
+        try { const j = await api("/api/lights"); renderLights(j.bulbs || []); renderUse(j.energy, j.bulbs || []); }
         catch (e) { $("ltState").textContent = "No se pudieron cargar las luces."; }
+      }
+      // Consumo de las ampolletas (lo mide cada Shelly y lo suma el servidor)
+      function renderUse(e, bulbs) {
+        const f = (x, d) => Number(x || 0).toFixed(d).replace(".", ",");
+        const w = bulbs.filter((b) => b.on && !b.off).reduce((t, b) => t + (b.power || 0), 0);
+        $("ltUse").textContent = e
+          ? `Consumo de las luces: ahora ${f(w, 0)} W. Hoy ${f(e.today.kwh, 2)} kWh (${f(e.today.kr, 2)} kr). Este mes ${f(e.month.kwh, 2)} kWh (${f(e.month.kr, 2)} kr).` + (e.prev ? ` Mes pasado ${f(e.prev.kr, 2)} kr.` : "")
+          : (bulbs.length ? `Consumo de las luces ahora: ${f(w, 0)} W. El gasto en coronas aparece cuando la tablet lleve media hora midiendo.` : "");
       }
       function renderLights(bulbs) {
         ltBulbs = bulbs;

@@ -77,6 +77,9 @@
         // Las que ya conocíamos y no contestaron esta vez se conservan (sin conexión) hasta la próxima
         const seen = new Set(found.map((b) => b.id));
         const kept = bulbs.filter((b) => !seen.has(b.id)).map((b) => ({ ...b, off: true }));
+        // La búsqueda no trae el contador de energía: se conserva el último leído
+        const prev = new Map(bulbs.map((b) => [b.id, b]));
+        found.forEach((f) => { const o = prev.get(f.id); if (o && o.energy != null && f.energy == null) f.energy = o.energy; });
         bulbs = found.concat(kept).sort((a, b2) => a.id.localeCompare(b2.id));
         save(); changed();
       }
@@ -157,12 +160,20 @@
     await Promise.all(bulbs.map(async (b) => {
       try {
         const s = JSON.parse(await cmd(b.ip, "status"));
-        b.on = !!s.output; b.brightness = s.brightness; b.ct = s.ct; b.power = s.apower || 0; b.off = false;
+        b.on = !!s.output; b.brightness = s.brightness; b.ct = s.ct; b.power = s.apower || 0; if (s.aenergy && s.aenergy.total != null) b.energy = s.aenergy.total; b.off = false;
       } catch { b.off = true; lost = true; }
     }));
-    if (lost) await scan().catch(() => {});
+    // Si alguna no contesta (p. ej. la apagaron en el interruptor) se busca de nuevo, pero como mucho cada 10 min
+    if (lost && Date.now() - lastRescan > 10 * 60 * 1000) { lastRescan = Date.now(); await scan().catch(() => {}); }
     save(); changed();
+    // Contador de energía de cada ampolleta (Wh acumulados): se manda cada 30 min
+    if (Date.now() - lastEnergy > 29 * 60 * 1000) {
+      const energy = {};
+      bulbs.forEach((b) => { if (!b.off && b.energy != null) energy[b.id] = Math.round(b.energy * 10) / 10; });
+      if (Object.keys(energy).length) { lastEnergy = Date.now(); report({ energy }); }
+    }
   }
+  let lastEnergy = 0, lastRescan = 0;
 
   async function rename(b, name) {
     await cmd(b.ip, "name", name);
@@ -173,7 +184,7 @@
   // Avisa al servidor (para los celulares y la voz) solo si algo cambió
   function report(extra) {
     if (!N || !bridge()) return;
-    const list = bulbs.map((b) => ({ id: b.id, name: b.name || "", room: roomOf(b), on: !!b.on, brightness: b.brightness || 0, ct: b.ct || 0, power: Math.round((b.power || 0) * 10) / 10, off: !!b.off }));
+    const list = bulbs.map((b) => ({ id: b.id, name: b.name || "", room: roomOf(b), on: !!b.on, brightness: b.brightness || 0, ct: b.ct || 0, power: Math.round(b.power || 0), off: !!b.off }));
     const key = JSON.stringify(list);
     if (!extra && key === lastReport) return;
     lastReport = key;
@@ -206,6 +217,19 @@
     const h = N.h;
     const status = h("p", { class: "sheet-sub lights-state" }, bulbs.length ? "" : "Buscando luces en la red…");
     const box = h("div", { class: "lights-list" });
+    const use = h("div", { class: "lights-energy" });
+    let energy = null;
+    const fmt = (x, d) => Number(x || 0).toFixed(d).replace(".", ",");
+    function drawUse() {
+      const w = bulbs.filter((b) => b.on && !b.off).reduce((t, b) => t + (b.power || 0), 0);
+      const cell = (k, v, sub) => h("div", {}, h("small", {}, k), h("b", {}, v), ...(sub ? [h("small", {}, sub)] : []));
+      use.replaceChildren(
+        cell("Ahora", `${fmt(w, 0)} W`),
+        cell("Hoy", energy ? `${fmt(energy.today.kr, 2)} kr` : "—", energy ? `${fmt(energy.today.kwh, 2)} kWh` : "midiendo…"),
+        cell("Este mes", energy ? `${fmt(energy.month.kr, 2)} kr` : "—", energy ? `${fmt(energy.month.kwh, 2)} kWh` : ""),
+        ...(energy && energy.prev ? [cell("Mes pasado", `${fmt(energy.prev.kr, 2)} kr`, `${fmt(energy.prev.kwh, 2)} kWh`)] : []));
+    }
+    N.api("/api/lights").then((r) => { energy = r.energy || null; drawUse(); draw(); }).catch(() => {});
     const act = (c, msg) => async (e) => {
       const el = e && e.currentTarget; if (el) el.disabled = true;
       try { await apply(c); status.textContent = msg || ""; }
@@ -213,6 +237,7 @@
       if (el) el.disabled = false;
     };
     function draw() {
+      drawUse();
       const gs = groups();
       box.replaceChildren(
         h("div", { class: "lights-all" },
@@ -232,7 +257,8 @@
             h("div", { class: "light-head" },
               h("span", { class: "ic", html: N.ICON.bulb }),
               h("div", { class: "light-name" }, h("b", {}, g.name),
-                h("small", {}, n === 1 ? (on ? `Encendida · ${ref.brightness} %` : (g.bulbs[0].off ? "Sin conexión" : "Apagada")) : `${on} de ${n} encendidas`)),
+                h("small", {}, (n === 1 ? (on ? `Encendida · ${ref.brightness} %` : (g.bulbs[0].off ? "Sin conexión" : "Apagada")) : `${on} de ${n} encendidas`)
+                  + (energy && energy.bulbs ? ` · ${fmt(g.bulbs.reduce((t, b) => t + ((energy.bulbs[b.id] || {}).kr || 0), 0), 2)} kr este mes` : ""))),
               h("button", { class: "btn light-toggle" + (on ? " primary" : ""), type: "button",
                 onclick: () => send({ on: !on }).then(() => { status.textContent = ""; }).catch((e) => { status.textContent = e.message; }) }, on ? "Apagar" : "Prender")),
             n > 1 ? h("div", { class: "light-bulbs" }, ...g.bulbs.map((b) => {
@@ -250,7 +276,7 @@
     }
     listeners.push(() => { if (!box.isConnected) return false; draw(); });
     draw();
-    window.NexusHome.openSheet("Luces", status, box);
+    window.NexusHome.openSheet("Luces", status, use, box);
     if (!bulbs.length) scan().then(() => { status.textContent = bulbs.length ? "" : "No encontré luces. ¿Están conectadas al Wi-Fi?"; }).catch((e) => { status.textContent = e.message; });
     else poll();
   }

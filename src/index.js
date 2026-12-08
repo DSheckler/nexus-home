@@ -9,6 +9,7 @@ import { askAssistant } from "./assistant.js";
 import { getUsage, addUsage, VOICE_LIMIT, DAILY_FREE } from "./usage.js";
 import * as H from "./household.js";
 import { getPower, getWarnings, getBriefing, getEveningBriefing } from "./extras.js";
+import { trackEnergy, energySummary } from "./lightenergy.js";
 import { getDevices, controlDevice, setDeviceConfig } from "./devices.js";
 import { loadConfig, config } from "./config.js";
 import { notify } from "./hub.js";
@@ -23,7 +24,7 @@ import { handlePush, startWatches, ensureWatches, watchStatus } from "./gcalpush
 export { HomeHub } from "./hub.js";
 
 // Cambiar en cada publicación: la tablet se recarga sola al detectarlo.
-const VERSION = "1.33.0";
+const VERSION = "1.34.2";
 
 // Todo lo de la casa en una sola petición para el panel
 // Orden de luces validada: { target, on?, toggle?, brightness?, ct?, tone? }
@@ -536,7 +537,8 @@ async function handleApi(request, env, url, ctx) {
   // Luces Shelly: la tablet las controla en la red de la casa y reporta su estado; los celulares
   // mandan órdenes por aquí y el servidor se las pasa a la tablet.
   if (path === "/api/lights" && method === "GET") {
-    return json({ ok: true, ...((await env.NEXUS_KV.get("lights", "json")) || { bulbs: [] }) });
+    const [st, energy] = await Promise.all([env.NEXUS_KV.get("lights", "json"), energySummary(env).catch(() => null)]);
+    return json({ ok: true, ...(st || { bulbs: [] }), energy });
   }
   if (path === "/api/lights" && method === "POST") {
     const c = lightCmd(await body(request));
@@ -554,6 +556,7 @@ async function handleApi(request, env, url, ctx) {
         brightness: Math.max(0, Math.min(100, Number(x.brightness) || 0)), ct: Number(x.ct) || 0, power: Number(x.power) || 0 })) };
       await env.NEXUS_KV.put("lights", JSON.stringify(st));
     }
+    if (b.energy) await trackEnergy(env, b.energy);
     notify(env, ctx, { type: "lightsstate", ...(st || {}), id: b.id ? String(b.id).slice(0, 30) : undefined, ok: b.id ? !!b.ok : undefined, msg: b.msg ? String(b.msg).slice(0, 160) : undefined }, ["family"]);
     return json({ ok: true });
   }

@@ -1,3 +1,4 @@
+import { energySummary } from "./lightenergy.js";
 // Asistente de NEXUS Home con un modelo gratuito de Cloudflare Workers AI.
 // Modelo: gpt-oss-120b (modelo abierto de OpenAI). Formato de chat compatible con OpenAI.
 // Coste: dentro de la cuota diaria gratuita de Workers AI (10.000 neuronas/día).
@@ -179,9 +180,13 @@ function buildTools(env, changed) {
       },
     },
     ver_luces: {
-      description: "Luces de la casa: nombre, si están prendidas, brillo (%) y consumo (W).",
+      description: "Luces de la casa: nombre, si están prendidas, brillo (%), consumo (W) y lo que han gastado hoy y este mes (kWh y coronas).",
       parameters: S({}),
-      run: async () => ((await env.NEXUS_KV.get("lights", "json")) || { bulbs: [] }).bulbs.map((b) => ({ nombre: b.name || "sin nombre", prendida: b.on, brillo: b.brightness, watts: b.power, sin_conexion: b.off })),
+      run: async () => {
+        const e = await energySummary(env).catch(() => null);
+        const luces = ((await env.NEXUS_KV.get("lights", "json")) || { bulbs: [] }).bulbs.map((b) => ({ nombre: b.name || "sin nombre", prendida: b.on, brillo: b.brightness, watts: b.power, sin_conexion: b.off, kr_este_mes: e && e.bulbs[b.id] ? e.bulbs[b.id].kr : undefined }));
+        return { luces, consumo: e && { hoy_kwh: e.today.kwh, hoy_kr: e.today.kr, mes_kwh: e.month.kwh, mes_kr: e.month.kr, mes_pasado: e.prev } };
+      },
     },
     dejar_recado: {
       description: "Deja un recado para alguien de la familia que se muestra en el panel cuando llegue a casa (\"cuando llegue Ana dile que…\"). Si ya está en casa, se deja al tiro como nota.",

@@ -62,7 +62,10 @@ Runs entirely on Cloudflare's free tier. Built for Sweden (SMHI warnings, SE1–
   ampolletas, con «Parpadear» para saber cuál es). La habitación sale del plano (Casa → Ubicar luces: al arrastrarlas
   se numeran solas, «Cocina 1», «Cocina 2»…) y las de una habitación se controlan juntas o una por una. Prender/apagar,
   brillo y tono (cálida a fría), una píldora arriba con cuántas hay prendidas y por voz: «Oye NEXUS, apaga la luz de la
-  cocina», «luces al 30 %», «luz cálida en el living», «¿qué luces están prendidas?». Desde el celular, pestaña **Luces**:
+  cocina», «luces al 30 %», «luz cálida en el living», «¿qué luces están prendidas?». **Consumo**: cada ampolleta mide su
+  energía; la tablet manda el contador cada 30 min y el servidor suma kWh por día y mes y los valoriza con el precio real
+  de ese momento (spot + contrato + red + impuesto). Se ve en Luces (tablet y celular) y por voz: «¿cuánto gastan las
+  luces?». Desde el celular, pestaña **Luces**:
   la orden pasa por el servidor a la tablet. La app solo envía órdenes fijas y solo a direcciones privadas; el estado
   se revisa cada minuto (por si alguien usa el interruptor).
 - **Fondo de aurora boreal**: cuando NOAA prevé auroras (Kp alto) y el cielo está despejado, el cielo animado muestra
