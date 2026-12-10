@@ -9,10 +9,10 @@ import { askAssistant } from "./assistant.js";
 import { getUsage, addUsage, VOICE_LIMIT, DAILY_FREE } from "./usage.js";
 import * as H from "./household.js";
 import { getPower, getWarnings, getBriefing, getEveningBriefing } from "./extras.js";
-import { trackEnergy, energySummary } from "./lightenergy.js";
+import { trackEnergy, energySummary, energyHistory } from "./lightenergy.js";
 import { getDevices, controlDevice, setDeviceConfig } from "./devices.js";
 import { loadConfig, config } from "./config.js";
-import { notify } from "./hub.js";
+import { notify, hubOf } from "./hub.js";
 import { cloudReady, cloudSet, cloudState } from "./shellycloud.js";
 import { powerMonth, saveReading, deleteReading, getAppliances, saveAppliances, APPLIANCE_EXAMPLES } from "./consumption.js";
 import * as P from "./planner.js";
@@ -25,7 +25,7 @@ import { handlePush, startWatches, ensureWatches, watchStatus } from "./gcalpush
 export { HomeHub } from "./hub.js";
 
 // Cambiar en cada publicación: la tablet se recarga sola al detectarlo.
-const VERSION = "1.39.1";
+const VERSION = "1.40.2";
 
 // Todo lo de la casa en una sola petición para el panel
 // Orden de luces validada: { target, on?, toggle?, brightness?, ct?, tone? }
@@ -83,8 +83,18 @@ async function sendLights(env, ctx, c, id) {
       const list = lightTargets(st.bulbs, c.target, c.kind);
       cmd = { ...c, on: !list.some((b) => b.on) }; delete cmd.toggle;
     }
-    const p = lightsViaCloud(env, ctx, cmd, id, st).catch((e) => console.error("shelly cloud", e));
+    // La tablet tiene 2,5 s para confirmar; si no, la cumple la nube (solo si sigue siendo la última orden)
+    const hub = hubOf(env);
+    const key = foldS((cmd.kind || "") + ":" + (cmd.target || "all"));
+    const p = (async () => {
+      if (hub) await hub.lightsClaim(key, id);
+      notify(env, ctx, { type: "lights", id, cmd }, ["full"]);
+      await new Promise((r) => setTimeout(r, 2500));
+      if (hub && !(await hub.lightsShouldCloud(key, id))) return;
+      await lightsViaCloud(env, ctx, cmd, id, null);
+    })().catch((e) => console.error("shelly cloud", e));
     if (ctx) ctx.waitUntil(p);
+    return;
   }
   notify(env, ctx, { type: "lights", id, cmd }, ["full"]);
 }
@@ -272,7 +282,7 @@ async function scopeOf(request, env) {
   if (await P.isGuest(env, key)) return "guest";
   return null;
 }
-const FAMILY_PATHS = /^\/api\/(?:(shopping|notes|config|live|reminders|chores|guests)(\/[a-z0-9]{1,20})?|notes\/voice|notes\/[a-z0-9]{1,20}\/audio|power\/month|power\/readings(\/\d{4}-\d{2})?|dates\/import|chores\/[a-z0-9]{1,20}\/done|(plants|menu|school|abroad|vacation|outdoor|warnings)|plants\/[a-z0-9]{1,20}(\/water)?|menu\/(\d{4}-\d{2}-\d{2}|shop)|devices(\/[a-z0-9_-]{1,20})?|presence|errands(\/[a-z0-9]{1,20})?|receipts(\/[a-z0-9]{1,20})?|recipe(\/photo)?|tv|lights|appliances)$/i;
+const FAMILY_PATHS = /^\/api\/(?:(shopping|notes|config|live|reminders|chores|guests)(\/[a-z0-9]{1,20})?|notes\/voice|notes\/[a-z0-9]{1,20}\/audio|power\/month|power\/readings(\/\d{4}-\d{2})?|dates\/import|chores\/[a-z0-9]{1,20}\/done|(plants|menu|school|abroad|vacation|outdoor|warnings)|plants\/[a-z0-9]{1,20}(\/water)?|menu\/(\d{4}-\d{2}-\d{2}|shop)|devices(\/[a-z0-9_-]{1,20})?|presence|errands(\/[a-z0-9]{1,20})?|receipts(\/[a-z0-9]{1,20})?|recipe(\/photo)?|tv|lights|lights\/history|appliances)$/i;
 // Invitados: solo la lista de compras y las notas de texto
 const GUEST_PATHS = /^\/api\/(?:shopping(\/[a-z0-9]{1,20})?|notes(\/(?!voice$)[a-z0-9]{1,20})?|config|live)$/;
 
@@ -631,6 +641,7 @@ async function handleApi(request, env, url, ctx) {
 
   // Luces Shelly: la tablet las controla en la red de la casa y reporta su estado; los celulares
   // mandan órdenes por aquí y el servidor se las pasa a la tablet.
+  if (path === "/api/lights/history" && method === "GET") return json({ ok: true, ...(await energyHistory(env)) });
   if (path === "/api/lights" && method === "GET") {
     const [st, energy] = await Promise.all([env.NEXUS_KV.get("lights", "json"), energySummary(env).catch(() => null)]);
     // Con la nube de Shelly, el estado se actualiza con lo que dicen los aparatos (si el guardado tiene más de 1 min)
@@ -666,6 +677,8 @@ async function handleApi(request, env, url, ctx) {
       if (!old || sig(old) !== sig(st) || Date.now() - (old.at || 0) > 30 * 60 * 1000) await env.NEXUS_KV.put("lights", JSON.stringify(st));
     }
     if (b.energy) await trackEnergy(env, b.energy);
+    // La tablet cumplió una orden: la nube ya no necesita repetirla
+    if (b.id && b.ok && cloudReady(env)) { const hub = hubOf(env); if (hub) ctx.waitUntil(hub.lightsAck(String(b.id).slice(0, 30)).catch(() => {})); }
     notify(env, ctx, { type: "lightsstate", ...(st || {}), id: b.id ? String(b.id).slice(0, 30) : undefined, ok: b.id ? !!b.ok : undefined, msg: b.msg ? String(b.msg).slice(0, 160) : undefined }, ["family"]);
     return json({ ok: true });
   }

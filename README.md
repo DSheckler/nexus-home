@@ -69,6 +69,8 @@ Runs entirely on Cloudflare's free tier. Built for Sweden (SMHI warnings, SE1–
   uno (nunca con «todas», por si tienen el refrigerador). **Programar**: «prende las luces del balcón a las 20:00 todos los
   días» o desde Luces → Programar; cada equipo guarda su programación y la cumple aunque la tablet esté apagada. La app
   solo permite una lista fija de llamadas RPC y las programaciones solo pueden prender o apagar luces y enchufes.
+  **Gráfico de consumo** (Luces → Consumo en la tablet; pestaña Luces en el celular): por hora (hoy y ayer) y por
+  día (30 días), con filtro luces/enchufes, detalle al tocar una barra y lista por equipo; el servidor guarda ~2 meses.
   **Consumo en vivo**: suma de watts de luces y enchufes (cada 5 s con la hoja abierta). **Equipos de la casa** (Luz →
   Equipos): watts × horas o kWh al año de lo siempre encendido; con eso y lo medido por los Shelly se estima el mes.
   **Candados**: cada habitación y los enchufes tienen su propio candado (tablet, plano y celular), para no prender,
@@ -209,7 +211,9 @@ posterior queda resuelto: el panel usa el reproductor nativo y lee el micrófono
 ### Opcional: luces Shelly
 En la app Shelly Smart Control, ve a *Ajustes de usuario → Authorization cloud key*. Guarda la clave y el
 servidor como secretos `SHELLY_AUTH_KEY` y `SHELLY_SERVER`. Después registra los dispositivos con
-`PUT /api/devices`.
+`PUT /api/devices`. Con esos secretos, las órdenes del celular y la voz llegan primero a la tablet
+(red de la casa, menos de 1 s); si la tablet no confirma en 2,5 s, el servidor las cumple por la nube de Shelly
+(solo si sigue siendo la última orden para esa luz, para no repetir una vieja). El estado se refresca desde la nube.
 
 ## Uso diario
 

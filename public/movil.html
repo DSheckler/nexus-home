@@ -445,6 +445,8 @@
       <div id="ltList"></div>
       <div id="ltPlugs"></div>
       <p class="meta2" id="ltUse"></p>
+      <p class="pw-h">Gráfico de consumo</p>
+      <div id="ltChart" style="font-size:14px"></div>
       <p class="pw-h">Programar</p>
       <div class="two lt-sform">
         <select id="scWhat" aria-label="Qué"></select>
@@ -490,6 +492,7 @@
     <p class="status" id="status"></p>
   </main>
 
+  <script src="js/usagechart.js"></script>
   <script>
     (function () {
       "use strict";
@@ -1150,8 +1153,9 @@
         if (which === "menu") loadMenu();
         if (which === "house") { loadHouse(); loadPresence(); }
         if (which === "shop") loadReceipts();
-        if (which === "lights") loadLights();
+        if (which === "lights") { loadLights(); if (window.NexusUsageChart) { if (!ltChart) ltChart = window.NexusUsageChart.mount($("ltChart"), () => api("/api/lights/history")); else ltChart.refresh(); } }
       }
+      let ltChart = null;
       $("tabShop").addEventListener("click", () => tab("shop"));
       $("tabNotes").addEventListener("click", () => tab("notes"));
       $("tabPower").addEventListener("click", () => tab("power"));

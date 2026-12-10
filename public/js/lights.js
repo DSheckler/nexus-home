@@ -523,6 +523,7 @@
       );
     }
     const tools = h("div", { class: "sheet-tools lights-foot" },
+      window.NexusUsageChart ? h("button", { class: "btn ghost", type: "button", onclick: openUsage }, "Consumo") : null,
       hasRpc() ? h("button", { class: "btn ghost", type: "button", onclick: () => openSchedules() }, "Programar") : null,
       h("button", { class: "btn ghost", type: "button", onclick: openSetup }, plugsOnly().length ? "Nombrar" : "Nombrar ampolletas"),
       window.NexusHome.openHouse ? h("button", { class: "btn ghost", type: "button", onclick: () => window.NexusHome.openHouse() }, "Ver en el plano") : null,
@@ -535,6 +536,14 @@
     const live = setInterval(() => { if (!box.isConnected) return clearInterval(live); poll().catch(() => {}); }, 5000);
     if (!bulbs.length) scan().then(() => { status.textContent = bulbs.length ? "" : "No encontré luces. ¿Están conectadas al Wi-Fi?"; }).catch((e) => { status.textContent = e.message; });
     else poll();
+  }
+
+  // Gráfico interactivo del consumo (por hora y por día, por equipo)
+  function openUsage() {
+    const box = N.h("div", { style: "font-size:1.7rem" });
+    window.NexusHome.openSheet("Consumo de luces y enchufes", box,
+      N.h("div", { class: "sheet-foot" }, N.h("button", { class: "btn ghost", type: "button", onclick: open }, "‹ Volver a las luces")));
+    window.NexusUsageChart.mount(box, () => N.api("/api/lights/history"));
   }
 
   // Nombrar: cada ampolleta parpadea para saber cuál es; las del mismo lugar llevan el mismo nombre

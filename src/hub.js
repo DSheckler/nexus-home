@@ -32,6 +32,16 @@ export class HomeHub extends DurableObject {
     }
   }
 
+  // Órdenes de luces: la tablet confirma las que cumplió; la nube solo actúa si no hubo
+  // confirmación y si no llegó una orden más nueva para lo mismo (así no se repite una vieja)
+  async lightsClaim(key, id) { await this.ctx.storage.put("lk:" + key, id); }
+  async lightsAck(id) { await this.ctx.storage.put("la:" + id, Date.now()); }
+  async lightsShouldCloud(key, id) {
+    const [last, ack] = await Promise.all([this.ctx.storage.get("lk:" + key), this.ctx.storage.get("la:" + id)]);
+    if (ack) { await this.ctx.storage.delete("la:" + id); return false; }
+    return last === id;
+  }
+
   async webSocketMessage() { /* las pantallas solo escuchan */ }
   async webSocketClose(ws, code) { try { ws.close(code, "adiós"); } catch { /* ya cerrada */ } }
   async webSocketError(ws) { try { ws.close(1011, "error"); } catch { /* ya cerrada */ } }
@@ -44,3 +54,5 @@ export function notify(env, ctx, msg, scope) {
   if (ctx) ctx.waitUntil(p);
   return p;
 }
+
+export const hubOf = (env) => env.HUB ? env.HUB.get(env.HUB.idFromName("casa")) : null;
