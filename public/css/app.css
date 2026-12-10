@@ -192,6 +192,9 @@ button:focus-visible { outline: 2px solid var(--sun); outline-offset: 3px; }
 .plan .lamp.on .dot { fill: var(--sun); stroke: var(--sun); }
 .plan .lamp.on .lamp-name { fill: var(--text); }
 .plan .lamp.off { opacity: .4; }
+.plan .lamp.plug .dot { stroke-dasharray: 1 .6; }
+.plan .lamp.plug.on .dot { fill: #7fc8a9; stroke: #7fc8a9; }
+.plan .lamp.plug.on .halo { fill: rgba(127, 200, 169, .25); }
 
 /* Panel del tiempo interactivo */
 #weather { cursor: pointer; transition: transform .15s var(--ease); }
@@ -995,6 +998,12 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 .lights-all { display: flex; gap: 1rem; }
 .lights-energy { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 1rem; margin: 0 0 1.4rem; flex: none; }
 .lights-energy > div { display: flex; flex-direction: column; gap: .2rem; padding: 1rem 1.2rem; border-radius: 1.2rem; background: var(--chip, rgba(127,127,127,.12)); }
+.lights-sub { margin: 1.6rem 0 .4rem; font-size: 1.5rem; font-weight: 600; opacity: .75; }
+.light-row.plug.on { border-color: rgba(127, 200, 169, .7); }
+.sched-form { display: grid; grid-template-columns: 2fr 1fr 1fr 1.3fr auto; gap: 1rem; margin: 0 0 1.4rem; flex: none; }
+.sched-form .ed-input { min-width: 0; }
+.light-row.sched .light-head { gap: 1rem; }
+.light-row.sched.paused { opacity: .55; }
 .lights-energy small { opacity: .7; font-size: 1.15rem; }
 .lights-energy b { font-size: 2rem; font-variant-numeric: tabular-nums; }
 .lights-all .btn { flex: 1; }
@@ -1022,3 +1031,9 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 .plan.editing .lamp .dot { stroke: var(--sun); stroke-width: .7; }
 .plan .lamp .halo { pointer-events: all; }
 .plan-wrap .plan { max-height: 42rem; }
+
+/* Equipos de la casa */
+.appl-list { display: flex; flex-direction: column; gap: .8rem; margin-bottom: 1.4rem; }
+.appl-row { display: grid; grid-template-columns: 2.4fr 1.4fr 1fr 1fr auto; gap: .8rem; align-items: center; }
+.appl-row.year { grid-template-columns: 2.4fr 1.4fr 2fr auto; }
+.appl-row .ed-input { min-width: 0; }

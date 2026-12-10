@@ -11,6 +11,7 @@
 
 import { config } from "./config.js";
 import { pricesFor, hourly, contractFor, VAT } from "./extras.js";
+import { energySummary } from "./lightenergy.js";
 
 const TZ = "Europe/Stockholm";
 const fKey = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: TZ });
@@ -74,7 +75,55 @@ export async function deleteReading(env, month) {
 
 // Consumo diario que se usa para estimar: el mismo mes del año pasado si se anotó;
 // si no, el último mes anotado (de los últimos 3); si no, el consumo anual de la configuración.
-function dailyRate(readings, month) {
+// ---------- Equipos de la casa ----------
+// Lo que está siempre enchufado o se usa a diario (refrigerador, router, computador, tele…).
+// Cada uno: { name, w, h } (watts × horas al día) o { name, kwhYear } (la etiqueta de energía).
+// Sumado a lo que miden los Shelly da el consumo diario de la casa sin esperar la factura.
+const APPL = "power:appliances";
+export const APPLIANCE_EXAMPLES = [
+  { name: "Router Wi-Fi", w: 10, h: 24 },
+  { name: "Refrigerador", kwhYear: 170 },
+  { name: "Congelador", kwhYear: 220 },
+  { name: "Computador", w: 120, h: 6 },
+  { name: "PlayStation 5", w: 200, h: 2 },
+  { name: "Televisor", w: 90, h: 4 },
+  { name: "Cocina, horno, hervidor y lavadora", kwhYear: 900 },
+];
+const kwhDay = (a) => (Number(a.kwhYear) > 0 ? Number(a.kwhYear) / 365 : (Number(a.w) || 0) * Math.min(24, Number(a.h) || 0) / 1000);
+
+export async function getAppliances(env) {
+  return (await env.NEXUS_KV.get(APPL, "json")) || { items: [], at: 0 };
+}
+export async function saveAppliances(env, items) {
+  if (!Array.isArray(items)) throw new Error("Lista no válida");
+  const clean = items.slice(0, 30).map((a) => {
+    const name = String(a.name || "").trim().slice(0, 50);
+    const o = { name };
+    if (Number(a.kwhYear) > 0) o.kwhYear = Math.min(20000, Math.round(Number(a.kwhYear) * 10) / 10);
+    else { o.w = Math.max(0, Math.min(10000, Math.round(Number(a.w) || 0))); o.h = Math.max(0, Math.min(24, Math.round((Number(a.h) || 0) * 10) / 10)); }
+    if (Number(a.count) > 1) o.count = Math.min(10, Math.round(Number(a.count)));
+    return o;
+  }).filter((a) => a.name && kwhDay(a) > 0);
+  const v = { items: clean, at: Date.now() };
+  await env.NEXUS_KV.put(APPL, JSON.stringify(v));
+  cache.clear();
+  return v;
+}
+
+// kWh al día que miden los Shelly este mes (luces y enchufes)
+async function shellyPerDay(env, month) {
+  const e = await energySummary(env).catch(() => null);
+  if (!e || !e.month || !e.month.kwh) return 0;
+  const start = Math.max(Date.parse(month + "-01T00:00:00+01:00"), e.since ? Date.parse(e.since + "T00:00:00+01:00") : 0);
+  const days = Math.max(0.5, (Date.now() - start) / 86400000);
+  return e.month.kwh / days;
+}
+
+function dailyRate(readings, month, inv, shelly) {
+  if (inv && inv.items && inv.items.length) {
+    const sum = inv.items.reduce((t, a) => t + kwhDay(a) * (a.count || 1), 0) + (shelly || 0);
+    return { perDay: sum, basis: `los equipos de la casa (${round(sum, 1)} kWh al día${shelly ? ", con lo que miden los Shelly" : ""})` };
+  }
   const [y, m] = month.split("-");
   const lastYear = readings.find((r) => r.month === `${Number(y) - 1}-${m}`);
   if (lastYear) return { perDay: lastYear.kwh / daysIn(lastYear.month), basis: `el consumo de ${label(lastYear.month)}` };
@@ -175,7 +224,9 @@ export async function powerMonth(env) {
   const hit = cache.get(month);
   if (hit && Date.now() - hit.at < 20 * 60 * 1000) return hit.data;
   const readings = await listReadings(env);
-  const rate = dailyRate(readings, month);
+  const inv = await getAppliances(env);
+  const shelly = await shellyPerDay(env, month);
+  const rate = dailyRate(readings, month, inv, shelly);
   const current = await monthCost(env, month, rate.perDay);
   // Previsión del mes completo al mismo ritmo
   current.forecastKr = current.days ? round(current.kr / (current.days - 1 + PROFILE.slice(0, Number(fHour.format(new Date())) + 1).reduce((a, b) => a + b, 0)) * current.totalDays) : 0;
@@ -190,6 +241,16 @@ export async function powerMonth(env) {
     const c = await monthCost(env, r.month, r.kwh / daysIn(r.month)).catch(() => null);
     if (c) await withCompare(env, r.month, r.kwh / daysIn(r.month), c);
     if (c) past.push({ month: r.month, label: c.label, kwh: r.kwh, kr: c.kr, perKwh: c.perKwh, missingDays: c.missingDays, compare: c.compare || null });
+  }
+  // Reparto del mes por equipo (si hay lista)
+  if (inv.items.length) {
+    const days = current.totalDays, price = current.kwh ? current.kr / current.kwh : 0;
+    const rows = inv.items.map((a) => ({ name: a.name + (a.count > 1 ? ` (${a.count})` : ""), kwhDay: kwhDay(a) * (a.count || 1) }));
+    if (shelly) rows.push({ name: "Luces y enchufes Shelly (medido)", kwhDay: shelly, measured: true });
+    const total = rows.reduce((t, r) => t + r.kwhDay, 0) || 1;
+    current.breakdown = rows.sort((a, b) => b.kwhDay - a.kwhDay).map((r) => ({ ...r, kwhDay: round(r.kwhDay, 2), kwhMonth: round(r.kwhDay * days, 1), kr: round(r.kwhDay * days * price), share: round(r.kwhDay / total * 100) }));
+    const last = readings.find((r) => r.month === prevMonth(month));
+    if (last) current.billPerDay = round(last.kwh / daysIn(last.month), 1);
   }
   const data = { current, past, readings: readings.map((r) => r.month) };
   cache.set(month, { at: Date.now(), data });

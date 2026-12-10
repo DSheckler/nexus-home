@@ -374,7 +374,8 @@ public class MainActivity extends Activity {
             return true;
         }
 
-        // Busca luces Shelly en la red: [{ip, id, name, model, on, brightness, ct}]
+        // Busca equipos Shelly Gen2/Gen3 en la red (luces y enchufes). Uno por canal:
+        // [{ip, id, dev, model, name, kind: light|plug, comp: cct|light|switch, cid, on, brightness, ct, power, energy}]
         @JavascriptInterface
         public void lightScan(final String id) {
             new Thread(() -> {
@@ -390,13 +391,25 @@ public class MainActivity extends Activity {
                             try {
                                 JSONObject d = new JSONObject(shellyGet(h, "/shelly", 2500));
                                 if (d.optInt("gen", 0) < 2) return;
-                                JSONObject st = new JSONObject(shellyPost(h, "CCT.GetStatus", new JSONObject().put("id", 0), 2500));
-                                JSONObject o = new JSONObject().put("ip", h).put("id", d.optString("id")).put("model", d.optString("model"))
-                                        .put("name", d.isNull("name") ? "" : d.optString("name"))
-                                        .put("on", st.optBoolean("output")).put("brightness", st.optInt("brightness"))
-                                        .put("ct", st.optInt("ct")).put("power", st.optDouble("apower", 0));
-                                synchronized (out) { out.put(o); }
-                            } catch (Exception e) { /* nada o no es una luz */ }
+                                JSONObject all = new JSONObject(shellyPost(h, "Shelly.GetStatus", null, 3000));
+                                String dev = d.optString("id"), name = d.isNull("name") ? "" : d.optString("name");
+                                java.util.Iterator<String> keys = all.keys();
+                                while (keys.hasNext()) {
+                                    String k = keys.next();
+                                    String[] p = k.split(":");
+                                    if (p.length != 2 || !(p[0].equals("cct") || p[0].equals("light") || p[0].equals("switch"))) continue;
+                                    JSONObject st = all.getJSONObject(k);
+                                    int cid = Integer.parseInt(p[1]);
+                                    JSONObject ae = st.optJSONObject("aenergy");
+                                    JSONObject o = new JSONObject().put("ip", h).put("id", cid == 0 ? dev : dev + "-" + cid).put("dev", dev)
+                                            .put("model", d.optString("model")).put("name", name)
+                                            .put("kind", p[0].equals("switch") ? "plug" : "light").put("comp", p[0]).put("cid", cid)
+                                            .put("on", st.optBoolean("output")).put("brightness", st.optInt("brightness"))
+                                            .put("ct", st.optInt("ct")).put("power", st.optDouble("apower", 0));
+                                    if (ae != null) o.put("energy", ae.optDouble("total", 0));
+                                    synchronized (out) { out.put(o); }
+                                }
+                            } catch (Exception e) { /* nada o no es Shelly */ }
                         });
                     }
                     pool.shutdown();
@@ -404,6 +417,43 @@ public class MainActivity extends Activity {
                 } catch (Exception e) { /* sin Wi-Fi */ }
                 lightDone(id, true, out.toString());
             }).start();
+        }
+
+        // Llamada RPC a un equipo Shelly de la casa, solo con métodos de una lista fija y solo a IPs privadas.
+        // Las programaciones solo pueden prender, apagar o ajustar luces y enchufes.
+        private final java.util.Set<String> RPC_OK = new java.util.HashSet<>(java.util.Arrays.asList(
+                "Shelly.GetStatus", "Sys.GetConfig", "Sys.GetStatus", "Sys.SetConfig",
+                "CCT.GetStatus", "CCT.Set", "CCT.Toggle", "Light.GetStatus", "Light.Set", "Light.Toggle",
+                "Switch.GetStatus", "Switch.Set", "Switch.Toggle", "Switch.GetConfig",
+                "Schedule.List", "Schedule.Create", "Schedule.Update", "Schedule.Delete"));
+        private final java.util.Set<String> CALL_OK = new java.util.HashSet<>(java.util.Arrays.asList(
+                "CCT.Set", "CCT.Toggle", "Light.Set", "Light.Toggle", "Switch.Set", "Switch.Toggle"));
+
+        @JavascriptInterface
+        public boolean shellyRpc(final String ip, final String method, final String params, final String id) {
+            if (!privateIp(ip) || !RPC_OK.contains(method)) return false;
+            final JSONObject p;
+            try {
+                p = new JSONObject(params == null || params.isEmpty() ? "{}" : params);
+                if (method.equals("Sys.SetConfig")) {
+                    // Solo el nombre del equipo o la zona horaria
+                    JSONObject c = p.getJSONObject("config");
+                    java.util.Iterator<String> it = c.keys();
+                    while (it.hasNext()) { String k = it.next(); if (!k.equals("device") && !k.equals("location")) return false; }
+                    if (c.has("device")) { JSONObject dv = c.getJSONObject("device"); if (dv.length() != 1 || !dv.has("name")) return false; }
+                    if (c.has("location")) { JSONObject lc = c.getJSONObject("location"); if (lc.length() != 1 || !lc.has("tz")) return false; }
+                }
+                if (method.equals("Schedule.Create") || method.equals("Schedule.Update")) {
+                    org.json.JSONArray calls = p.optJSONArray("calls");
+                    if (calls != null) for (int i = 0; i < calls.length(); i++)
+                        if (!CALL_OK.contains(calls.getJSONObject(i).optString("method"))) return false;
+                }
+            } catch (Exception e) { return false; }
+            lightPool.execute(() -> {
+                try { lightDone(id, true, shellyPost(ip, method, p, 5000)); }
+                catch (Exception e) { lightDone(id, false, String.valueOf(e.getMessage())); }
+            });
+            return true;
         }
 
         @JavascriptInterface
@@ -425,7 +475,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String version() {
-            return "2.1";
+            return "2.2";
         }
 
         // ---------- Sonido con el reproductor nativo ----------

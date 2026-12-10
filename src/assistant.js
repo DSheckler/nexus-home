@@ -166,12 +166,13 @@ function buildTools(env, changed) {
       run: async (a) => { changed.tv = { action: a.accion, arg: a.valor || "" }; return { enviado: true }; },
     },
     luces: {
-      description: "Controla las luces (ampolletas Shelly) de la casa: prender, apagar, brillo o tono. 'lugar' es el nombre de la luz o habitación (por ejemplo Cocina) o 'todas'. Usa ver_luces si no sabes los nombres.",
-      parameters: S({ lugar: { type: "string" }, accion: { type: "string", enum: ["prender", "apagar", "brillo", "tono"] }, brillo: { type: "number", description: "1-100 (accion brillo)" }, tono: { type: "string", enum: ["calida", "neutra", "fria"] } }, ["accion"]),
+      description: "Controla las luces (ampolletas Shelly) y los enchufes Shelly de la casa: prender, apagar, brillo o tono. 'lugar' es el nombre de la luz o habitación (por ejemplo Cocina) o 'todas'. Usa ver_luces si no sabes los nombres.",
+      parameters: S({ lugar: { type: "string" }, enchufe: { type: "boolean", description: "true si es un enchufe (solo prender/apagar, uno a la vez)" }, accion: { type: "string", enum: ["prender", "apagar", "brillo", "tono"] }, brillo: { type: "number", description: "1-100 (accion brillo)" }, tono: { type: "string", enum: ["calida", "neutra", "fria"] } }, ["accion"]),
       run: async (a) => {
         const st = await env.NEXUS_KV.get("lights", "json");
         if (!st || !(st.bulbs || []).length) return { error: "No hay luces conectadas" };
         const c = { target: a.lugar || "all" };
+        if (a.enchufe) c.kind = "plug";
         if (a.accion === "prender") c.on = true; else if (a.accion === "apagar") c.on = false;
         else if (a.accion === "brillo") c.brightness = Math.max(1, Math.min(100, Number(a.brillo) || 50));
         else c.tone = a.tono || "calida";
@@ -179,12 +180,21 @@ function buildTools(env, changed) {
         return { enviado: true };
       },
     },
+    programar_luz: {
+      description: "Programa que una luz, habitación o enchufe Shelly se prenda o apague a una hora (lo guarda el propio equipo). 'lugar' = habitación, nombre de luz o de enchufe. dias: once (solo una vez), daily, weekdays (lunes a viernes) o weekend.",
+      parameters: S({ lugar: { type: "string" }, enchufe: { type: "boolean", description: "true si es un enchufe" }, accion: { type: "string", enum: ["prender", "apagar"] }, hora: { type: "string", description: "HH:MM en 24 h" }, dias: { type: "string", enum: ["once", "daily", "weekdays", "weekend"] } }, ["lugar", "accion", "hora"]),
+      run: async (a) => {
+        if (!/^\d{1,2}:\d{2}$/.test(String(a.hora || ""))) return { error: "Hora no válida" };
+        changed.lights = { schedule: { target: a.lugar, kind: a.enchufe ? "plug" : "light", on: a.accion !== "apagar", time: a.hora, days: a.dias || "once" } };
+        return { enviado: true };
+      },
+    },
     ver_luces: {
-      description: "Luces de la casa: nombre, si están prendidas, brillo (%), consumo (W) y lo que han gastado hoy y este mes (kWh y coronas).",
+      description: "Luces y enchufes Shelly de la casa: nombre, tipo, si están prendidos, brillo (%), consumo (W) y lo que han gastado hoy y este mes (kWh y coronas).",
       parameters: S({}),
       run: async () => {
         const e = await energySummary(env).catch(() => null);
-        const luces = ((await env.NEXUS_KV.get("lights", "json")) || { bulbs: [] }).bulbs.map((b) => ({ nombre: b.name || "sin nombre", prendida: b.on, brillo: b.brightness, watts: b.power, sin_conexion: b.off, kr_este_mes: e && e.bulbs[b.id] ? e.bulbs[b.id].kr : undefined }));
+        const luces = ((await env.NEXUS_KV.get("lights", "json")) || { bulbs: [] }).bulbs.map((b) => ({ nombre: b.name || "sin nombre", tipo: b.kind === "plug" ? "enchufe" : "luz", prendida: b.on, brillo: b.brightness, watts: b.power, sin_conexion: b.off, kr_este_mes: e && e.bulbs[b.id] ? e.bulbs[b.id].kr : undefined }));
         return { luces, consumo: e && { hoy_kwh: e.today.kwh, hoy_kr: e.today.kr, mes_kwh: e.month.kwh, mes_kr: e.month.kr, mes_pasado: e.prev } };
       },
     },

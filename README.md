@@ -65,7 +65,13 @@ Runs entirely on Cloudflare's free tier. Built for Sweden (SMHI warnings, SE1–
   cocina», «luces al 30 %», «luz cálida en el living», «¿qué luces están prendidas?». **Consumo**: cada ampolleta mide su
   energía; la tablet manda el contador cada 30 min y el servidor suma kWh por día y mes y los valoriza con el precio real
   de ese momento (spot + contrato + red + impuesto). Se ve en Luces (tablet y celular) y por voz: «¿cuánto gastan las
-  luces?». Desde el celular, pestaña **Luces**:
+  luces?». **Enchufes Shelly** (app 2.2): aparecen solos en Luces (tablet y celular) con su consumo; se prenden y apagan de a
+  uno (nunca con «todas», por si tienen el refrigerador). **Programar**: «prende las luces del balcón a las 20:00 todos los
+  días» o desde Luces → Programar; cada equipo guarda su programación y la cumple aunque la tablet esté apagada. La app
+  solo permite una lista fija de llamadas RPC y las programaciones solo pueden prender o apagar luces y enchufes.
+  **Consumo en vivo**: suma de watts de luces y enchufes (cada 5 s con la hoja abierta). **Equipos de la casa** (Luz →
+  Equipos): watts × horas o kWh al año de lo siempre encendido; con eso y lo medido por los Shelly se estima el mes.
+  Desde el celular, pestaña **Luces**:
   la orden pasa por el servidor a la tablet. La app solo envía órdenes fijas y solo a direcciones privadas; el estado
   se revisa cada minuto (por si alguien usa el interruptor).
 - **Fondo de aurora boreal**: cuando NOAA prevé auroras (Kp alto) y el cielo está despejado, el cielo animado muestra

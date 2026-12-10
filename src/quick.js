@@ -54,11 +54,22 @@ const WET = /\b(llover|llovera|llueve|lluvia|nevar|nevara|nieva|nieve|paraguas)\
 const NOT_WX = /\b(temporizador|alarma|recuerda|recuerdame|avisa|avisame|cuanto tiempo|queda|falta|tarda|hace cuanto|semana|pasado manana)\b/;
 
 // Luces: a qué ampolletas se refiere la frase, según los nombres que reporta la tablet
-async function lightTarget(env, raw) {
+// kind "plug" = enchufes; si no, solo luces (los enchufes nunca se prenden o apagan en grupo)
+async function lightTarget(env, raw, kind) {
   const st = await env.NEXUS_KV.get("lights", "json");
-  const bulbs = (st && st.bulbs) || [];
-  if (!bulbs.length) return { err: "Todavía no hay luces conectadas a NEXUS." };
+  const plug = kind === "plug";
+  const bulbs = ((st && st.bulbs) || []).filter((b) => (b.kind === "plug") === plug);
+  if (!bulbs.length) return { err: plug ? "Todavía no hay enchufes conectados a NEXUS." : "Todavía no hay luces conectadas a NEXUS." };
   const r = String(raw || "").replace(/^(la|el|los|las) /, "").trim();
+  if (plug) {
+    const f = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+    const n = (s) => f(s).replace(/^enchufe (de |del |de la )?/, "");
+    const hit = r ? bulbs.find((b) => f(b.name) === r || n(b.name) === r) || bulbs.find((b) => b.name && (n(b.name).includes(r) || r.includes(n(b.name))))
+      : bulbs.length === 1 ? bulbs[0] : null;
+    if (!hit) return { err: (r ? `No encuentro el enchufe «${originalTail(ORIGINAL.text, r) || r}».` : "¿Cuál enchufe?") + ` Los que tengo son: ${bulbs.map((b) => b.name || "sin nombre").join(", ")}.` };
+    const nm = hit.name || "";
+    return { target: hit.id, label: /^enchufe/i.test(nm) ? "el " + nm.charAt(0).toLowerCase() + nm.slice(1) : "el enchufe " + nm, kind: "plug", bulbs: [hit] };
+  }
   if (!r || /^(todas?|todo|toda la casa|la casa|casa)$/.test(r)) return { target: "all", label: "las luces", bulbs };
   const f = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
   const rooms = [...new Set(bulbs.map((b) => b.room).filter(Boolean))];
@@ -142,6 +153,46 @@ const INTENTS = [
   timerIntent(/^(avisame|recuerdame|llamame) (en|dentro de) (.+?)( para (.+))?$/, 3, 5),
   timerIntent(/^(temporizador|timer|cronometro) (de )?(.+?)( para (.+))?$/, 3, 5),
 
+  // ---------- programar luces y enchufes (lo guarda cada equipo Shelly) ----------
+  // "prende las luces del balcón a las 20:00", "enciende el enchufe del salón a las 9 am todos los días"
+  { re: /^(programa |programar )?(que )?(prende|prender|enciende|encender|apaga|apagar|se prenda|se prendan|se encienda|se enciendan|se apague|se apaguen) (.+?) a las (\d{1,2})( (\d{2}))?( (de la manana|de la tarde|de la noche|am|pm|horas))?( (todos los dias|cada dia|de lunes a viernes|los dias de semana|entre semana|los fines de semana|el fin de semana|los sabados y domingos|solo hoy|hoy|manana|una vez))?$/, run: async (m, env, changed) => {
+    const on = !/apag/.test(m[3]);
+    let h = Number(m[5]);
+    const mm = Number(m[7] || 0);
+    const ap = m[9] || "";
+    if (/tarde|noche|pm/.test(ap) && h < 12) h += 12;
+    if (/manana|am/.test(ap) && h === 12) h = 0;
+    if (h > 23 || mm > 59) return null;
+    const dd = m[11] || "";
+    const days = /todos|cada/.test(dd) ? "daily" : /lunes a viernes|semana$|entre semana/.test(dd) && !/fines?|fin de/.test(dd) ? "weekdays" : /fin|sabados/.test(dd) ? "weekend" : "once";
+    let what = m[4];
+    const plug = /\benchufe/.test(what);
+    what = plug ? what.replace(/^(el |los )?enchufes? ?(de la |del |de |en )?/, "") : what.replace(/^(la |las )?(luz|luces|lampara|lamparas|ampolleta|ampolletas) ?(de la |del |de |en el |en la |en )?/, "");
+    const t = await lightTarget(env, what, plug ? "plug" : undefined);
+    if (t.err) return t.err;
+    if (!plug && t.target === "all") return "Para programar, dime qué luz o habitación. Por ejemplo: prende las luces del salón a las 20:00.";
+    const time = `${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+    changed.lights = { schedule: { target: t.target, kind: plug ? "plug" : "light", on, time, days } };
+    const when = { daily: "todos los días", weekdays: "de lunes a viernes", weekend: "los sábados y domingos", once: "" }[days];
+    return `Listo, ${on ? "prendo" : "apago"} ${t.label} ${when ? when + " " : ""}a las ${time}.${days === "once" ? " Solo esta vez; si lo quieres siempre, di «todos los días»." : ""}`;
+  } },
+  // "prende el enchufe del salón", "apaga el enchufe"
+  { re: /^(prende|prender|enciende|encender|apaga|apagar) (el )?enchufe( (de la|del|de|en el|en la|en))?( (.+))?$/, run: async (m, env, changed) => {
+    const t = await lightTarget(env, m[6] || "", "plug");
+    if (t.err) return t.err;
+    const on = !/^apag/.test(m[1]);
+    changed.lights = { target: t.target, kind: "plug", on };
+    return `${on ? "Prendiendo" : "Apagando"} ${t.label}.`;
+  } },
+  { re: /^(cuanto|que) (consume|gasta|consumen|gastan) (la casa|todo|los equipos|los enchufes)( ahora)?$|^cuanto (se )?(esta|estamos) (consumiendo|gastando)( ahora)?$/, run: async (m, env) => {
+    const st = await env.NEXUS_KV.get("lights", "json");
+    const list = ((st && st.bulbs) || []).filter((b) => !b.off);
+    if (!list.length) return "Todavía no hay equipos Shelly conectados.";
+    const w = Math.round(list.reduce((t, b) => t + (b.power || 0), 0));
+    const top = list.filter((b) => b.power >= 1).sort((a, b) => b.power - a.power).slice(0, 3).map((b) => `${b.name || "sin nombre"} ${Math.round(b.power)} W`);
+    return `Las luces y enchufes Shelly consumen ${w} watts ahora${top.length ? ": " + top.join(", ") : ""}.`;
+  } },
+
   // ---------- luces Shelly (la tablet manda la orden a las ampolletas) ----------
   // "apaga la luz de la cocina", "prende todas las luces", "apaga las luces"
   { re: /^(prende|prender|enciende|encender|apaga|apagar) (todas )?(la |las |los )?(luz|luces|lampara|lamparas|ampolleta|ampolletas)( (de|del|en)( la| el| los| las)?)?( (.+))?$/, run: async (m, env, changed) => {
@@ -181,11 +232,12 @@ const INTENTS = [
     const e = await energySummary(env);
     if (!e) return "Todavía no tengo datos del consumo de las ampolletas. La tablet los manda cada media hora.";
     const f = (x) => String(Math.round(x * 100) / 100).replace(".", ",");
-    return `Las ampolletas llevan ${f(e.month.kwh)} kilovatios hora este mes, unas ${f(e.month.kr)} coronas. Hoy, ${f(e.today.kr)} coronas.`;
+    const l = e.lights || e.month;
+    return `Las ampolletas llevan ${f(l.kwh)} kilovatios hora este mes, unas ${f(l.kr)} coronas.` + (e.plugs ? ` Los enchufes, ${f(e.plugs.kwh)} kilovatios hora, unas ${f(e.plugs.kr)} coronas.` : ` Hoy, ${f(e.today.kr)} coronas.`);
   } },
   { re: /^(que|cuales) luces (hay )?(estan )?(prendidas|encendidas)$|^hay (alguna )?luz (prendida|encendida)$/, run: async (m, env) => {
     const st = await env.NEXUS_KV.get("lights", "json");
-    const bulbs = (st && st.bulbs) || [];
+    const bulbs = ((st && st.bulbs) || []).filter((b) => b.kind !== "plug");
     if (!bulbs.length) return "Todavía no hay luces conectadas a NEXUS.";
     const on = bulbs.filter((b) => b.on && !b.off);
     if (!on.length) return "Todas las luces están apagadas.";
@@ -475,11 +527,13 @@ const INTENTS = [
     const st = await env.NEXUS_KV.get("lights", "json");
     const bulbs = (st && st.bulbs) || [];
     const f = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
-    if (!bulbs.some((b) => f(b.room) === m[3] || f(b.name) === m[3])) return null;
-    const t = await lightTarget(env, m[3]);
+    const hitB = bulbs.find((b) => f(b.room) === m[3] || f(b.name) === m[3]);
+    if (!hitB) return null;
+    const plug = hitB.kind === "plug" && !bulbs.some((b) => b.kind !== "plug" && (f(b.room) === m[3] || f(b.name) === m[3]));
+    const t = await lightTarget(env, m[3], plug ? "plug" : undefined);
     if (t.err) return null;
     const on = !/^apag/.test(m[1]);
-    changed.lights = { target: t.target, on };
+    changed.lights = { target: t.target, on, ...(plug ? { kind: "plug" } : {}) };
     return `${on ? "Prendiendo" : "Apagando"} ${t.label}.`;
   } },
 ];

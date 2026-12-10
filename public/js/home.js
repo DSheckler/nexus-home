@@ -922,6 +922,44 @@
     if (sheet && sheet.dataset.kind === "notes") openNotes();
   }
 
+  // Equipos de la casa: watts × horas al día, o kWh al año (la etiqueta de energía)
+  async function openAppliances() {
+    const h = N.h;
+    const status = h("p", { class: "sheet-sub" }, "Si un equipo ya está en un enchufe Shelly no lo anotes aquí: ese se mide solo.");
+    const box = h("div", { class: "appl-list" });
+    let j = await N.api("/api/appliances").catch(() => null);
+    let items = j && j.items && j.items.length ? j.items.map((a) => ({ ...a })) : ((j && j.examples) || []).map((a) => ({ ...a }));
+    if (j && !j.items.length) status.textContent = "Estos son valores típicos de ejemplo: cámbialos por los de ustedes y guarda. " + status.textContent;
+    const num = (v, ph, label, on) => { const i = h("input", { class: "ed-input", type: "number", inputmode: "decimal", min: "0", step: "any", value: v == null ? "" : String(v), placeholder: ph, "aria-label": label }); i.addEventListener("input", () => on(i.value)); return i; };
+    function draw() {
+      box.replaceChildren(...items.map((a, i) => {
+        const year = Number(a.kwhYear) > 0 || a.mode === "y";
+        const name = h("input", { class: "ed-input", type: "text", maxlength: "50", value: a.name || "", placeholder: "Equipo", "aria-label": "Equipo" });
+        name.addEventListener("input", () => { a.name = name.value; });
+        const mode = h("select", { class: "ed-input", "aria-label": "Cómo se mide" }, h("option", { value: "w" }, "Watts y horas"), h("option", { value: "y" }, "kWh al año"));
+        mode.value = year ? "y" : "w";
+        mode.addEventListener("change", () => { a.mode = mode.value; if (mode.value === "w") delete a.kwhYear; else { a.kwhYear = a.kwhYear || 200; } draw(); });
+        const vals = year ? [num(a.kwhYear, "kWh/año", "kWh al año", (v) => { a.kwhYear = Number(v); })]
+          : [num(a.w, "W", "Watts", (v) => { a.w = Number(v); }), num(a.h, "h/día", "Horas al día", (v) => { a.h = Number(v); })];
+        const del = h("button", { class: "btn ghost", type: "button", "aria-label": "Quitar " + (a.name || "equipo") }, "Quitar");
+        del.addEventListener("click", () => { items.splice(i, 1); draw(); });
+        return h("div", { class: "appl-row" + (year ? " year" : "") }, name, mode, ...vals, del);
+      }));
+    }
+    const add = h("button", { class: "btn ghost", type: "button", onclick: () => { items.push({ name: "", w: 0, h: 0 }); draw(); } }, "Agregar equipo");
+    const save = h("button", { class: "btn primary", type: "button" }, "Guardar");
+    save.addEventListener("click", async () => {
+      save.disabled = true;
+      try {
+        const r = await N.api("/api/appliances", { method: "PUT", body: { items: items.map(({ mode, ...a }) => (mode === "y" ? { name: a.name, kwhYear: a.kwhYear } : mode === "w" ? { name: a.name, w: a.w, h: a.h } : a)) } });
+        if (r.powerMonth) { data.powerMonth = r.powerMonth; lastKey = ""; render(); }
+        N.toast("Equipos guardados"); openPower();
+      } catch (e) { status.textContent = e.message; save.disabled = false; }
+    });
+    draw();
+    openSheet("Equipos de la casa", status, box, h("div", { class: "lights-foot" }, add, save, h("button", { class: "btn ghost", type: "button", onclick: openPower }, "‹ Volver")));
+  }
+
   // Luz: precio de ahora, gasto del mes (estimado) y meses anotados con la factura
   const kr0 = (v) => Math.round(v).toLocaleString("es-CL");
   function openPower() {
@@ -951,6 +989,17 @@
         const j = await N.api("/api/power/readings/" + r.month, { method: "DELETE" }).catch(() => null);
         if (j) { data.powerMonth = j; lastKey = ""; render(); openPower(); }
       } }, "Quitar")));
+    // Dónde se va la luz: equipos de la casa + lo medido por los Shelly
+    const c0 = pm && pm.current;
+    body.push(N.h("h3", { class: "pw-h" }, "Equipos de la casa"));
+    if (c0 && c0.breakdown) {
+      body.push(N.h("ul", { class: "note-list short pw-break" }, ...c0.breakdown.map((r) => N.h("li", { class: "note-row" },
+        N.h("span", { class: "note-main" }, N.h("span", { class: "note-text" }, r.name),
+          N.h("span", { class: "note-meta" }, `${kr(r.kwhDay)} kWh al día · ${r.kwhMonth} kWh al mes · ${r.share} %`)),
+        N.h("span", { class: "pw-kr" }, "~" + kr0(r.kr) + " kr")))));
+      if (c0.billPerDay) body.push(N.h("p", { class: "pw-note" }, `La última factura da ${kr(c0.billPerDay)} kWh al día; la lista suma ${kr(c0.breakdown.reduce((t, r) => t + r.kwhDay, 0))}. Si la diferencia es grande, falta algún equipo o hay que ajustar horas.`));
+    } else body.push(N.h("p", { class: "pw-note" }, "Anota los equipos que están siempre encendidos o que usan a diario (refrigerador, router, computador, tele…) y el mes se calcula con ellos y con lo que miden los Shelly."));
+    body.push(N.h("button", { class: "btn ghost", type: "button", onclick: openAppliances }, c0 && c0.breakdown ? "Editar equipos" : "Agregar equipos"));
     body.push(N.h("h3", { class: "pw-h" }, "Meses con factura"));
     body.push(rows.length ? N.h("ul", { class: "note-list short" }, ...rows) : N.h("p", { class: "pw-note" }, "Aún no hay ninguno. Cuando llegue la factura, anota los kWh del mes: el cálculo queda exacto y la estimación de los meses siguientes mejora."));
 

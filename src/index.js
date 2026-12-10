@@ -13,7 +13,7 @@ import { trackEnergy, energySummary } from "./lightenergy.js";
 import { getDevices, controlDevice, setDeviceConfig } from "./devices.js";
 import { loadConfig, config } from "./config.js";
 import { notify } from "./hub.js";
-import { powerMonth, saveReading, deleteReading } from "./consumption.js";
+import { powerMonth, saveReading, deleteReading, getAppliances, saveAppliances, APPLIANCE_EXAMPLES } from "./consumption.js";
 import * as P from "./planner.js";
 import { getWeeklyBriefing } from "./weekly.js";
 import * as L from "./life.js";
@@ -24,19 +24,31 @@ import { handlePush, startWatches, ensureWatches, watchStatus } from "./gcalpush
 export { HomeHub } from "./hub.js";
 
 // Cambiar en cada publicación: la tablet se recarga sola al detectarlo.
-const VERSION = "1.34.3";
+const VERSION = "1.35.2";
 
 // Todo lo de la casa en una sola petición para el panel
 // Orden de luces validada: { target, on?, toggle?, brightness?, ct?, tone? }
 function lightCmd(b) {
   if (!b || typeof b !== "object") return null;
+  const T = /^\d{1,2}:\d{2}$/, D = /^(daily|weekdays|weekend|once|((SUN|MON|TUE|WED|THU|FRI|SAT),?){1,7})$/;
+  if (b.schedule && typeof b.schedule === "object") {
+    const x = b.schedule;
+    if (!T.test(String(x.time || "")) || (x.days && !D.test(String(x.days)))) return null;
+    return { schedule: { target: String(x.target || "").slice(0, 40), kind: ["plug", "light"].includes(x.kind) ? x.kind : undefined, on: x.on !== false, time: String(x.time), days: String(x.days || "once"), brightness: Number(x.brightness) > 0 ? Math.min(100, Math.round(Number(x.brightness))) : undefined } };
+  }
+  if (b.unschedule && typeof b.unschedule === "object") {
+    const u = { key: String(b.unschedule.key || "").slice(0, 200) };
+    if (typeof b.unschedule.enable === "boolean") u.enable = b.unschedule.enable;
+    return u.key ? { unschedule: u } : null;
+  }
   const c = { target: String(b.target || "all").slice(0, 40) };
+  if (b.kind === "plug" || b.kind === "light") c.kind = b.kind;
   if (typeof b.on === "boolean") c.on = b.on;
   if (b.toggle) c.toggle = true;
   if (Number(b.brightness) > 0) c.brightness = Math.max(1, Math.min(100, Math.round(Number(b.brightness))));
   if (Number(b.ct) > 0) c.ct = Math.max(2700, Math.min(6500, Math.round(Number(b.ct))));
   if (["calida", "neutra", "fria"].includes(b.tone)) c.tone = b.tone;
-  return Object.keys(c).length > 1 ? c : null;
+  return Object.keys(c).filter((k) => k !== "kind").length > 1 ? c : null;
 }
 
 // Si la orden de voz o del asistente vino de un celular, la tele y las luces las ejecuta la tablet
@@ -187,7 +199,7 @@ async function scopeOf(request, env) {
   if (await P.isGuest(env, key)) return "guest";
   return null;
 }
-const FAMILY_PATHS = /^\/api\/(?:(shopping|notes|config|live|reminders|chores|guests)(\/[a-z0-9]{1,20})?|notes\/voice|notes\/[a-z0-9]{1,20}\/audio|power\/month|power\/readings(\/\d{4}-\d{2})?|dates\/import|chores\/[a-z0-9]{1,20}\/done|(plants|menu|school|abroad|vacation|outdoor|warnings)|plants\/[a-z0-9]{1,20}(\/water)?|menu\/(\d{4}-\d{2}-\d{2}|shop)|devices(\/[a-z0-9_-]{1,20})?|presence|errands(\/[a-z0-9]{1,20})?|receipts(\/[a-z0-9]{1,20})?|recipe(\/photo)?|tv|lights)$/i;
+const FAMILY_PATHS = /^\/api\/(?:(shopping|notes|config|live|reminders|chores|guests)(\/[a-z0-9]{1,20})?|notes\/voice|notes\/[a-z0-9]{1,20}\/audio|power\/month|power\/readings(\/\d{4}-\d{2})?|dates\/import|chores\/[a-z0-9]{1,20}\/done|(plants|menu|school|abroad|vacation|outdoor|warnings)|plants\/[a-z0-9]{1,20}(\/water)?|menu\/(\d{4}-\d{2}-\d{2}|shop)|devices(\/[a-z0-9_-]{1,20})?|presence|errands(\/[a-z0-9]{1,20})?|receipts(\/[a-z0-9]{1,20})?|recipe(\/photo)?|tv|lights|appliances)$/i;
 // Invitados: solo la lista de compras y las notas de texto
 const GUEST_PATHS = /^\/api\/(?:shopping(\/[a-z0-9]{1,20})?|notes(\/(?!voice$)[a-z0-9]{1,20})?|config|live)$/;
 
@@ -301,6 +313,16 @@ async function handleApi(request, env, url, ctx) {
     const month = await powerMonth(env);
     notify(env, ctx, { type: "powerMonth", powerMonth: month }, ["full", "family"]);
     return json({ ok: true, ...month });
+  }
+  // Equipos de la casa (siempre encendidos o de uso diario) para estimar el mes
+  if (path === "/api/appliances") {
+    if (method === "GET") return json({ ok: true, ...(await getAppliances(env)), examples: APPLIANCE_EXAMPLES });
+    if (method === "PUT") {
+      const v = await saveAppliances(env, (await body(request)).items);
+      const month = await powerMonth(env);
+      notify(env, ctx, { type: "powerMonth", powerMonth: month }, ["full", "family"]);
+      return json({ ok: true, ...v, powerMonth: month });
+    }
   }
   const mt0 = path.match(/^\/api\/power\/readings\/(\d{4}-\d{2})$/);
   if (mt0 && method === "DELETE") {
@@ -552,9 +574,15 @@ async function handleApi(request, env, url, ctx) {
     let st = null;
     if (Array.isArray(b.bulbs)) {
       st = { at: Date.now(), bulbs: b.bulbs.slice(0, 40).map((x) => ({
-        id: String(x.id || "").slice(0, 40), name: String(x.name || "").slice(0, 40), room: String(x.room || "").slice(0, 40), on: !!x.on, off: !!x.off,
+        id: String(x.id || "").slice(0, 40), kind: x.kind === "plug" ? "plug" : "light", name: String(x.name || "").slice(0, 40), room: String(x.room || "").slice(0, 40), on: !!x.on, off: !!x.off,
         brightness: Math.max(0, Math.min(100, Number(x.brightness) || 0)), ct: Number(x.ct) || 0, power: Number(x.power) || 0 })) };
-      await env.NEXUS_KV.put("lights", JSON.stringify(st));
+      if (Array.isArray(b.schedules)) st.schedules = b.schedules.slice(0, 60).map((x) => ({
+        key: String(x.key || "").slice(0, 200), time: String(x.time || "").slice(0, 5), days: String(x.days || "").slice(0, 60), once: !!x.once,
+        on: x.on !== false, enable: !!x.enable, label: String(x.label || "").slice(0, 80), plug: !!x.plug }));
+      // Solo se guarda si cambió algo más que el consumo (el KV gratis tiene pocas escrituras al día)
+      const old = await env.NEXUS_KV.get("lights", "json");
+      const sig = (o) => JSON.stringify({ b: ((o && o.bulbs) || []).map((x) => ({ ...x, power: 0 })), s: (o && o.schedules) || [] });
+      if (!old || sig(old) !== sig(st) || Date.now() - (old.at || 0) > 30 * 60 * 1000) await env.NEXUS_KV.put("lights", JSON.stringify(st));
     }
     if (b.energy) await trackEnergy(env, b.energy);
     notify(env, ctx, { type: "lightsstate", ...(st || {}), id: b.id ? String(b.id).slice(0, 30) : undefined, ok: b.id ? !!b.ok : undefined, msg: b.msg ? String(b.msg).slice(0, 160) : undefined }, ["family"]);

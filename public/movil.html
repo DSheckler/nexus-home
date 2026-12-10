@@ -133,6 +133,18 @@
     .lt-chip { min-width: 52px; min-height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-size: 14px; }
     .lt-chip.on { background: #e8b86a; border-color: #e8b86a; color: #1b1406; font-weight: 600; }
     .lt-chip.lost { opacity: .45; }
+    .ap-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+    .ap-row input, .ap-row select { width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); padding: 0 8px; }
+    .ap-row .ap-name { grid-column: 1 / -1; }
+    #pwApplEdit { width: 100%; margin: 6px 0 12px; }
+    .lt-sform { margin-bottom: 8px; }
+    .lt-sform select, .lt-sform input { width: 100%; min-height: 46px; box-sizing: border-box; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: 0 10px; }
+    #scAdd { width: 100%; margin-bottom: 10px; }
+    #scList li { display: flex; align-items: center; gap: 8px; }
+    #scList li .txt { flex: 1; min-width: 0; }
+    #scList li.paused { opacity: .55; }
+    .lt-row.plug.on { border-color: rgba(127, 200, 169, .8); background: color-mix(in srgb, var(--panel) 88%, #7fc8a9); }
+    .lt-plugs-h { margin: 14px 0 6px; font-weight: 600; color: var(--muted); font-size: 14px; }
     .lt-sl { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--muted); }
     .lt-sl span:first-child { min-width: 46px; }
     .lt-sl input { flex: 1; accent-color: #d9a24a; height: 28px; }
@@ -418,7 +430,20 @@
         <button class="btn off" type="button" id="ltAllOff">Apagar todas</button>
       </div>
       <div id="ltList"></div>
+      <div id="ltPlugs"></div>
       <p class="meta2" id="ltUse"></p>
+      <p class="pw-h">Programar</p>
+      <div class="two lt-sform">
+        <select id="scWhat" aria-label="Qué"></select>
+        <select id="scOn" aria-label="Acción"><option value="on">Prender</option><option value="off">Apagar</option></select>
+      </div>
+      <div class="two lt-sform">
+        <input id="scTime" type="time" value="20:00" aria-label="Hora">
+        <select id="scDays" aria-label="Días"><option value="daily">Todos los días</option><option value="weekdays">Lunes a viernes</option><option value="weekend">Sábado y domingo</option><option value="once">Solo una vez</option></select>
+      </div>
+      <button class="btn" type="button" id="scAdd">Agregar programación</button>
+      <div class="panel"><ul id="scList"></ul></div>
+      <p class="meta2">Cada luz o enchufe guarda su programación y la cumple aunque la tablet esté apagada.</p>
       <p class="meta2 tv-state" id="ltState">Las luces las controla la tablet de la cocina.</p>
     </section>
 
@@ -428,6 +453,15 @@
         <div class="pw-card"><div class="pw-v" id="pwFc">–</div><div class="pw-l" id="pwFcL">previsión del mes</div></div>
       </div>
       <p class="pw-note" id="pwBasis"></p>
+      <p class="pw-h">Equipos de la casa</p>
+      <div class="panel"><ul id="pwAppl"></ul></div>
+      <p class="pw-note" id="pwApplNote"></p>
+      <button class="ghost-btn" type="button" id="pwApplEdit">Editar equipos</button>
+      <div id="pwApplEd" class="hidden">
+        <p class="pw-note">Watts × horas al día, o los kWh al año de la etiqueta de energía. Si un equipo ya está en un enchufe Shelly, no lo anotes: se mide solo.</p>
+        <div id="pwApplRows"></div>
+        <div class="two"><button class="ghost-btn" type="button" id="pwApplAdd">Agregar equipo</button><button class="btn" type="button" id="pwApplSave">Guardar</button></div>
+      </div>
       <p class="pw-h">Anotar la factura</p>
       <form id="pwForm" class="note-form">
         <div class="row">
@@ -770,7 +804,7 @@
           if (msg.type === "presence" && msg.presence) renderPresence(msg.presence);
           if (msg.type === "lightsstate") {
             if (msg.id && ltWait.has(msg.id)) { ltWait.get(msg.id)(msg.ok, msg.msg); ltWait.delete(msg.id); }
-            if (Array.isArray(msg.bulbs)) renderLights(msg.bulbs);
+            if (Array.isArray(msg.bulbs)) { renderLights(msg.bulbs, msg.schedules); renderUse(ltEnergy, msg.bulbs); }
           }
           if (msg.type === "tvresult" && tvWait.has(msg.id)) { tvWait.get(msg.id)(msg.ok, msg.msg); tvWait.delete(msg.id); }
           if (msg.type === "receipts" && store.get("tab") === "shop") loadReceipts();
@@ -804,6 +838,7 @@
           $("pwFc").textContent = krf(c.forecastKr); $("pwFcL").textContent = `previsión del mes · ~${c.forecastKwh} kWh`;
           $("pwBasis").textContent = `Estimado con ${c.basis} y el precio real de cada hora, con red, impuesto e IVA.`;
         }
+        renderAppl(c);
         const ul = $("pwList"); ul.replaceChildren();
         if (!pm.past || !pm.past.length) { const li = el("li", "empty", "Aún no hay ninguno."); ul.append(li); return; }
         for (const r of pm.past) {
@@ -817,6 +852,65 @@
           li.append(txt, del); ul.append(li);
         }
       }
+      // Equipos de la casa
+      function renderAppl(c) {
+        const ul = $("pwAppl"); ul.replaceChildren();
+        if (!c || !c.breakdown) {
+          ul.append(el("li", "empty", "Aún no hay equipos anotados."));
+          $("pwApplNote").textContent = "Anota los equipos siempre encendidos o de uso diario y el mes se calcula con ellos y con lo que miden los Shelly.";
+          $("pwApplEdit").textContent = "Agregar equipos"; return;
+        }
+        $("pwApplEdit").textContent = "Editar equipos";
+        const f = (x) => String(x).replace(".", ",");
+        for (const r of c.breakdown) {
+          const li = el("li"); const txt = el("span", "txt", `${r.name} · ${krf(r.kr)}`);
+          txt.append(el("span", "meta", `${f(r.kwhDay)} kWh al día · ${f(r.kwhMonth)} kWh al mes · ${r.share} %`));
+          li.append(txt); ul.append(li);
+        }
+        const sum = c.breakdown.reduce((t, r) => t + r.kwhDay, 0);
+        $("pwApplNote").textContent = c.billPerDay ? `La última factura da ${f(c.billPerDay)} kWh al día; la lista suma ${f(Math.round(sum * 10) / 10)}.` : "";
+      }
+      let apItems = [];
+      function drawApplEd() {
+        const box = $("pwApplRows"); box.replaceChildren();
+        apItems.forEach((a, i) => {
+          const row = el("div", "ap-row");
+          const name = document.createElement("input"); Object.assign(name, { type: "text", maxLength: 50, value: a.name || "", placeholder: "Equipo", className: "ap-name" }); name.setAttribute("aria-label", "Equipo");
+          name.addEventListener("input", () => { a.name = name.value; });
+          const mode = document.createElement("select"); mode.setAttribute("aria-label", "Cómo se mide");
+          for (const [v, t] of [["w", "Watts y horas"], ["y", "kWh al año"]]) { const o = document.createElement("option"); o.value = v; o.textContent = t; mode.append(o); }
+          const year = Number(a.kwhYear) > 0 || a.mode === "y"; mode.value = year ? "y" : "w";
+          mode.addEventListener("change", () => { a.mode = mode.value; if (mode.value === "w") delete a.kwhYear; else a.kwhYear = a.kwhYear || 200; drawApplEd(); });
+          const num = (v, ph, set) => { const n = document.createElement("input"); Object.assign(n, { type: "number", inputMode: "decimal", min: "0", step: "any", value: v == null ? "" : String(v), placeholder: ph }); n.setAttribute("aria-label", ph); n.addEventListener("input", () => set(Number(n.value))); return n; };
+          const del = el("button", "ghost-btn", "Quitar"); del.type = "button";
+          del.addEventListener("click", () => { apItems.splice(i, 1); drawApplEd(); });
+          row.append(name, mode);
+          if (year) row.append(num(a.kwhYear, "kWh al año", (v) => { a.kwhYear = v; }));
+          else row.append(num(a.w, "Watts", (v) => { a.w = v; }), num(a.h, "Horas al día", (v) => { a.h = v; }));
+          row.append(del); box.append(row);
+        });
+      }
+      $("pwApplEdit").addEventListener("click", async () => {
+        const ed = $("pwApplEd");
+        if (!ed.classList.contains("hidden")) { ed.classList.add("hidden"); return; }
+        try {
+          const j = await api("/api/appliances");
+          apItems = (j.items && j.items.length ? j.items : j.examples || []).map((a) => ({ ...a }));
+          if (!j.items || !j.items.length) $("status").textContent = "Valores típicos de ejemplo: cámbialos por los de ustedes";
+        } catch { apItems = []; }
+        drawApplEd(); ed.classList.remove("hidden");
+      });
+      $("pwApplAdd").addEventListener("click", () => { apItems.push({ name: "", w: 0, h: 0 }); drawApplEd(); });
+      $("pwApplSave").addEventListener("click", async (e) => {
+        const b = e.currentTarget; b.disabled = true;
+        try {
+          const items = apItems.map(({ mode, ...a }) => (mode === "y" ? { name: a.name, kwhYear: a.kwhYear } : mode === "w" ? { name: a.name, w: a.w, h: a.h } : a));
+          const j = await api("/api/appliances", { method: "PUT", body: { items } });
+          if (j.powerMonth) renderPower(j.powerMonth);
+          $("pwApplEd").classList.add("hidden"); $("status").textContent = "Equipos guardados";
+        } catch (err) { $("status").textContent = err.message || "No se pudo guardar"; }
+        b.disabled = false; setTimeout(() => ($("status").textContent = ""), 3000);
+      });
       async function loadPower() {
         try { renderPower(await api("/api/power/month")); } catch { /* sin conexión */ }
       }
@@ -1074,19 +1168,26 @@
       const ltWait = new Map();
       let ltBulbs = [];
       async function loadLights() {
-        try { const j = await api("/api/lights"); renderLights(j.bulbs || []); renderUse(j.energy, j.bulbs || []); }
+        try { const j = await api("/api/lights"); renderLights(j.bulbs || [], j.schedules || []); renderUse(j.energy, j.bulbs || []); }
         catch (e) { $("ltState").textContent = "No se pudieron cargar las luces."; }
       }
       // Consumo de las ampolletas (lo mide cada Shelly y lo suma el servidor)
+      let ltEnergy = null;
       function renderUse(e, bulbs) {
+        ltEnergy = e;
         const f = (x, d) => Number(x || 0).toFixed(d).replace(".", ",");
-        const w = bulbs.filter((b) => b.on && !b.off).reduce((t, b) => t + (b.power || 0), 0);
+        const w = bulbs.filter((b) => !b.off).reduce((t, b) => t + (b.power || 0), 0);
         $("ltUse").textContent = e
-          ? `Consumo de las luces: ahora ${f(w, 0)} W. Hoy ${f(e.today.kwh, 2)} kWh (${f(e.today.kr, 2)} kr). Este mes ${f(e.month.kwh, 2)} kWh (${f(e.month.kr, 2)} kr).` + (e.prev ? ` Mes pasado ${f(e.prev.kr, 2)} kr.` : "")
+          ? `Consumo de luces y enchufes: ahora ${f(w, 0)} W. Hoy ${f(e.today.kwh, 2)} kWh (${f(e.today.kr, 2)} kr). Este mes ${f(e.month.kwh, 2)} kWh (${f(e.month.kr, 2)} kr).` + (e.prev ? ` Mes pasado ${f(e.prev.kr, 2)} kr.` : "")
           : (bulbs.length ? `Consumo de las luces ahora: ${f(w, 0)} W. El gasto en coronas aparece cuando la tablet lleve media hora midiendo.` : "");
       }
-      function renderLights(bulbs) {
-        ltBulbs = bulbs;
+      let ltScheds = [];
+      function renderLights(all, scheds) {
+        if (Array.isArray(scheds)) { ltScheds = scheds; renderScheds(); }
+        ltBulbs = all;
+        const bulbs = all.filter((b) => b.kind !== "plug");
+        renderPlugs(all.filter((b) => b.kind === "plug"));
+        if (document.activeElement !== $("scWhat")) fillSchedWhat(all);
         if (document.activeElement && document.activeElement.closest("#ltList")) return; // no mover el control que se está usando
         const groups = new Map();
         for (const b of bulbs) {
@@ -1138,6 +1239,56 @@
         }));
         if (!bulbs.length) $("ltState").textContent = "Todavía no hay luces. Se buscan desde la tablet: Casa → Luces.";
       }
+      function renderPlugs(plugs) {
+        const box = $("ltPlugs"); box.replaceChildren();
+        if (!plugs.length) return;
+        box.append(el("p", "lt-plugs-h", "Enchufes"));
+        for (const b of plugs.slice().sort((x, y) => (x.name || "").localeCompare(y.name || "", "es", { numeric: true }))) {
+          const on = b.on && !b.off;
+          const row = el("div", "lt-row plug" + (on ? " on" : ""));
+          const head = el("div", "lt-head");
+          const nm = el("div", "lt-name", b.name || "Enchufe sin nombre");
+          nm.append(el("small", "", b.off ? "Sin conexión" : on ? `Encendido · ${Math.round(b.power || 0)} W` : "Apagado"));
+          const t = el("button", on ? "btn" : "ghost-btn", on ? "Apagar" : "Prender"); t.type = "button"; t.disabled = !!b.off;
+          t.addEventListener("click", () => ltSend({ target: b.id, kind: "plug", on: !on }, t));
+          head.append(nm, t); row.append(head); box.append(row);
+        }
+      }
+      function fillSchedWhat(all) {
+        const sel = $("scWhat"), cur = sel.value; sel.replaceChildren();
+        const rooms = [...new Set(all.filter((b) => b.kind !== "plug").map((b) => b.room).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
+        const add = (v, t) => { const o = document.createElement("option"); o.value = v; o.textContent = t; sel.append(o); };
+        for (const r of rooms) {
+          const mine = all.filter((b) => b.kind !== "plug" && b.room === r);
+          add("r:" + r, (mine.length > 1 ? "Luces de " : "Luz de ") + r);
+          if (mine.length > 1) for (const b of mine) add("i:" + b.id, "· " + (b.name || "sin nombre"));
+        }
+        for (const b of all.filter((b) => b.kind !== "plug" && !b.room)) add("i:" + b.id, b.name || "Luz sin nombre");
+        for (const b of all.filter((b) => b.kind === "plug")) add("p:" + b.id, "Enchufe: " + (b.name || "sin nombre"));
+        if (cur && [...sel.options].some((o) => o.value === cur)) sel.value = cur;
+      }
+      function renderScheds() {
+        const ul = $("scList"); ul.replaceChildren();
+        if (!ltScheds.length) { ul.append(el("li", "empty", "Todavía no hay programaciones.")); return; }
+        for (const g of ltScheds) {
+          const li = el("li", g.enable ? "" : "paused");
+          const txt = el("span", "txt", `${g.time} · ${g.on === false ? "Apagar" : "Prender"} ${g.label}`);
+          txt.append(el("span", "meta", (g.once ? "Solo una vez" : g.days.charAt(0).toUpperCase() + g.days.slice(1)) + (g.enable ? "" : " · en pausa")));
+          const sw = el("button", "ghost-btn", g.enable ? "Pausar" : "Activar"); sw.type = "button";
+          sw.addEventListener("click", () => ltSend({ unschedule: { key: g.key, enable: !g.enable } }, sw));
+          const del = el("button", "del", "✕"); del.type = "button"; del.setAttribute("aria-label", "Borrar programación");
+          del.addEventListener("click", () => {
+            if (del.dataset.sure !== "1") { del.dataset.sure = "1"; del.textContent = "¿Borrar?"; setTimeout(() => { del.dataset.sure = ""; del.textContent = "✕"; }, 4000); return; }
+            ltSend({ unschedule: { key: g.key } }, del);
+          });
+          li.append(txt, sw, del); ul.append(li);
+        }
+      }
+      $("scAdd").addEventListener("click", (e) => {
+        const v = $("scWhat").value; if (!v) return;
+        const k = v.slice(0, 1), id = v.slice(2);
+        ltSend({ schedule: { target: id, kind: k === "p" ? "plug" : k === "r" ? "light" : undefined, on: $("scOn").value === "on", time: $("scTime").value, days: $("scDays").value } }, e.currentTarget);
+      });
       async function ltSend(cmd, btn) {
         if (btn) btn.disabled = true;
         $("ltState").textContent = "Enviando…";
