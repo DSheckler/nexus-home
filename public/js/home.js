@@ -1174,6 +1174,7 @@
   let live = null, liveRetry = 2000, livePing = null;
   function connectLive() {
     if (!window.WebSocket || !N.token()) return;
+    if (live && live.readyState <= 1) return; // ya hay una conexión: no abrir otra
     try {
       live = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/live", ["nexus", N.token()]);
     } catch { return scheduleLive(); }

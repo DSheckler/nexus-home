@@ -1053,7 +1053,15 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 /* Candado por zona: cada habitación y los enchufes */
 .light-row.locked input[type="range"] { pointer-events: none; opacity: .55; }
 .light-row.locked .light-toggle, .light-row.locked .light-chip, .lights-all.shut .btn { opacity: .5; }
-.lock-btn.zone { padding: 0; width: 5rem; justify-content: center; flex: none; }
+.lock-btn.zone { padding: 0; width: 5rem; justify-content: center; flex: none; border: .25rem solid var(--zc, var(--line)); color: var(--zc, var(--text)); }
+.lock-btn.zone.open { background: var(--zc, var(--sun)); border-color: var(--zc, var(--sun)); color: #fff; }
+/* Plano: cada luz con el color de su lugar; los enchufes con el suyo */
+.plan .lamp .hit { fill: transparent; pointer-events: all; }
+.plan .lamp .dot { stroke: var(--zc, var(--muted)); stroke-width: .7; }
+.plan .lamp.plug .dot { fill: var(--panel); stroke: var(--zc); }
+.plan .lamp.plug .lamp-name { fill: var(--zc); }
+.plan .lamp.plug.on .dot { fill: var(--zc); stroke: var(--zc); }
+.plan .lamp.plug.on .halo { fill: rgba(224, 69, 123, .25); }
 .lock-btn.zone.named { width: auto; padding: 0 1.6rem; min-height: 4.4rem; font-size: 1.7rem; }
 .light-head .lock-btn.zone { margin-right: .4rem; }
 .lights-sub { display: flex; align-items: center; gap: 1.2rem; }
@@ -1065,3 +1073,4 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 .light-val { min-width: 9rem; text-align: right; font-size: 1.5rem; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
 .light-slider.idle { opacity: .45; }
 .light-idle { display: block; margin-top: .8rem; font-size: 1.4rem; color: var(--muted); }
+.light-row[data-lock] { border-left: .6rem solid var(--zc); }

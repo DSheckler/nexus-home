@@ -146,8 +146,10 @@
     .lt-row.locked .lt-sl input { pointer-events: none; opacity: .55; }
     .lt-row.locked .lt-head button:not(.lt-zlock), .lt-row.locked .lt-chip, .lt-all.shut .btn { opacity: .5; }
     .lt-zlock { flex: none; width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--line); background: var(--panel); color: var(--text); display: inline-flex; align-items: center; justify-content: center; padding: 0; margin-right: 10px; }
-    .lt-zlock.open { background: #e8b86a; border-color: #e8b86a; color: #1b1406; }
+    .lt-zlock { border: 2px solid var(--zc, var(--line)) !important; color: var(--zc, var(--text)) !important; }
+    .lt-zlock.open { background: var(--zc, #e8b86a) !important; color: #fff !important; }
     .lt-plugs-h { display: flex; align-items: center; }
+    .lt-row[data-lock] { border-left: 5px solid var(--zc) !important; }
     .lt-sl.idle { opacity: .45; }
     .lt-idle { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
     .lt-val { min-width: 74px; text-align: right; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
@@ -802,13 +804,22 @@
       $("recBtn").addEventListener("click", () => (rec ? stopRec() : startRec()));
 
       // ---------- Conexión en vivo: los cambios de otros llegan al momento ----------
-      let live = null, liveRetry = 2000, livePing = null;
+      let live = null, liveRetry = 2000, livePing = null, livePong = 0;
       function connectLive() {
         if (!window.WebSocket || document.visibilityState !== "visible") return;
+        if (live && live.readyState <= 1) return; // ya hay una conexión abierta o abriéndose
         try { live = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/live", ["nexus", key]); }
         catch { return; }
-        live.onopen = () => { liveRetry = 2000; clearInterval(livePing); livePing = setInterval(() => { try { live.send("ping"); } catch { /* */ } }, 25000); };
+        live.onopen = () => {
+          liveRetry = 2000; livePong = Date.now(); clearInterval(livePing);
+          // Si el servidor deja de contestar (conexión muerta), se cierra y se abre otra
+          livePing = setInterval(() => {
+            if (Date.now() - livePong > 60000) { try { live.close(); } catch { /* */ } return; }
+            try { live.send("ping"); } catch { /* */ }
+          }, 20000);
+        };
         live.onmessage = (ev) => {
+          livePong = Date.now();
           if (ev.data === "pong") return;
           let msg; try { msg = JSON.parse(ev.data); } catch { return; }
           if (msg.type === "shopping" && Array.isArray(msg.items)) renderShop(msg.items);
@@ -829,7 +840,13 @@
         live.onerror = () => { try { live.close(); } catch { /* */ } };
       }
       connectLive();
-      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && !live) connectLive(); });
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState !== "visible") return;
+        // Al volver a la app la conexión puede estar muerta sin avisar: se prueba y si no, se rehace
+        if (live && live.readyState === 1) { try { live.send("ping"); } catch { /* */ } if (Date.now() - livePong > 30000) { try { live.close(); } catch { /* */ } live = null; } }
+        if (!live || live.readyState > 1) { live = null; connectLive(); }
+        if (store.get("tab") === "lights") loadLights();
+      });
 
       // ---------- Luz: gasto del mes y kWh de la factura ----------
       const MES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -1175,13 +1192,14 @@
           : (bulbs.length ? `Consumo de las luces ahora: ${f(w, 0)} W. El gasto en coronas aparece cuando la tablet lleve media hora midiendo.` : "");
       }
       let ltScheds = [];
-      function renderLights(all, scheds) {
+      function renderLights(all, scheds, force) {
         if (Array.isArray(scheds)) { ltScheds = scheds; renderScheds(); }
         ltBulbs = all;
         const bulbs = all.filter((b) => b.kind !== "plug");
         renderPlugs(all.filter((b) => b.kind === "plug"));
         if (document.activeElement !== $("scWhat")) fillSchedWhat(all);
-        if (document.activeElement && document.activeElement.closest("#ltList")) return; // no mover el control que se está usando
+        const ae = document.activeElement;
+        if (!force && ae && ae.type === "range" && ae.closest("#ltList")) return; // no mover el deslizador que se está usando
         const groups = new Map();
         for (const b of bulbs) {
           const name = b.room || (b.name || "").trim() || "Sin nombre";
@@ -1196,7 +1214,7 @@
           const target = name === "Sin nombre" ? bs[0].id : name;
           const zk = "room:" + name, shut = ltIsLocked(zk);
           const row = el("div", "lt-row" + (on ? " on" : "") + (shut ? " locked" : ""));
-          row.dataset.lock = zk; row.dataset.lockName = name;
+          row.dataset.lock = zk; row.dataset.lockName = name; row.style.setProperty("--zc", ltColor(zk, name));
           const head = el("div", "lt-head");
           head.append(ltZoneBtn(zk, name));
           const nm = el("div", "lt-name", name);
@@ -1251,7 +1269,7 @@
         for (const b of plugs.slice().sort((x, y) => (x.name || "").localeCompare(y.name || "", "es", { numeric: true }))) {
           const on = b.on && !b.off;
           const row = el("div", "lt-row plug" + (on ? " on" : "") + (shut ? " locked" : ""));
-          row.dataset.lock = "plugs"; row.dataset.lockName = "Enchufes";
+          row.dataset.lock = "plugs"; row.dataset.lockName = "Enchufes"; row.style.setProperty("--zc", ltColor("plugs"));
           const head = el("div", "lt-head");
           const nm = el("div", "lt-name", b.name || "Enchufe sin nombre");
           nm.append(el("small", "", b.off ? "Sin conexión" : on ? `Encendido · ${Math.round(b.power || 0)} W` : "Apagado"));
@@ -1295,14 +1313,24 @@
         const k = v.slice(0, 1), id = v.slice(2);
         ltSend({ schedule: { target: id, kind: k === "p" ? "plug" : k === "r" ? "light" : undefined, on: $("scOn").value === "on", time: $("scTime").value, days: $("scDays").value } }, e.currentTarget);
       });
+      // Cambio local inmediato (se corrige solo con el estado real que manda la tablet)
+      function ltLocal(cmd) {
+        if (typeof cmd.on !== "boolean") return;
+        const t = cmd.target;
+        const hit = (b) => t === "all" ? b.kind !== "plug" : b.id === t || (b.kind !== "plug" && (b.room || (b.name || "").trim() || "Sin nombre") === t);
+        ltBulbs = ltBulbs.map((b) => hit(b) ? { ...b, on: cmd.on } : b);
+        renderLights(ltBulbs, undefined, true);
+      }
       async function ltSend(cmd, btn) {
-        if (btn) btn.disabled = true;
         $("ltState").textContent = "Enviando…";
+        ltLocal(cmd);
         try {
           const j = await api("/api/lights", { method: "POST", body: cmd });
-          const t = setTimeout(() => { ltWait.delete(j.id); $("ltState").textContent = "La tablet no respondió. ¿Está encendida y con conexión?"; if (btn) btn.disabled = false; }, 15000);
-          ltWait.set(j.id, (ok, msg) => { clearTimeout(t); $("ltState").textContent = ok ? (msg ? "Listo, pero " + msg + "." : "Listo.") : "No se pudo: " + (msg || "la ampolleta no responde"); if (btn) btn.disabled = false; });
-        } catch (err) { $("ltState").textContent = "No se pudo enviar: " + (err.message || "error"); if (btn) btn.disabled = false; }
+          // Si en 4 s no llegó la respuesta (conexión en vivo cortada), se pide el estado real
+          const slow = setTimeout(loadLights, 4000);
+          const t = setTimeout(() => { ltWait.delete(j.id); $("ltState").textContent = "La tablet no respondió. ¿Está encendida y con conexión?"; loadLights(); }, 15000);
+          ltWait.set(j.id, (ok, msg) => { clearTimeout(t); clearTimeout(slow); $("ltState").textContent = ok ? (msg ? "Listo, pero " + msg + "." : "Listo.") : "No se pudo: " + (msg || "la ampolleta no responde"); if (!ok) loadLights(); });
+        } catch (err) { $("ltState").textContent = "No se pudo enviar: " + (err.message || "error"); loadLights(); }
       }
       // Candados: uno por habitación y otro para los enchufes, para no prender, apagar ni mover
       // el brillo sin querer al deslizar. Todo parte bloqueado; cada uno se cierra solo tras 30 s.
@@ -1319,7 +1347,7 @@
       }
       function ltRedraw() {
         if (document.activeElement && document.activeElement.closest && document.activeElement.closest("#lights")) document.activeElement.blur();
-        if (ltBulbs) renderLights(ltBulbs);
+        if (ltBulbs) renderLights(ltBulbs, undefined, true);
         ltPaintTop();
       }
       function ltPaintTop() {
@@ -1336,9 +1364,19 @@
         if (shut) { clearTimeout(ltOpen.get(k)); ltOpen.delete(k); } else ltArm(k);
         ltRedraw();
       }
+      const ZONE_COLORS = { "salon": "#7f8a96", "cocina": "#d9822b", "dormitorio 1": "#4f86e0", "dormitorio 2": "#8e62d0", "recibidor": "#3fa88c", "bano": "#2fa3c7" };
+      const ZONE_SPARE = ["#c75b7a", "#8a9a3b", "#b8873a", "#4fa7a0", "#a06bb5"];
+      function ltColor(k, name) {
+        if (k === "plugs") return "#e0457b";
+        const f = String(name || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+        if (ZONE_COLORS[f]) return ZONE_COLORS[f];
+        let h = 0; for (const ch of f) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+        return ZONE_SPARE[h % ZONE_SPARE.length];
+      }
       function ltZoneBtn(k, name) {
         const shut = ltIsLocked(k);
         const b = el("button", "lt-zlock" + (shut ? "" : " open")); b.type = "button";
+        b.style.setProperty("--zc", ltColor(k, name));
         b.innerHTML = shut ? LOCK_SVG : UNLOCK_SVG;
         b.setAttribute("aria-pressed", shut ? "false" : "true");
         b.setAttribute("aria-label", (shut ? "Desbloquear " : "Bloquear ") + name);

@@ -340,3 +340,8 @@ body[data-sky="night"] .sheet-wrap .ic { color: var(--ic-fg, var(--text)); }
 .sheet-wrap .warn-level.red { --wc: #d93a2e; }
 .pills.top .pill.warn { flex: none; } /* el aviso nunca se recorta: si falta sitio, se esconden los demás en «+N» */
 .topline:has(.pill.warn) .sys > span { display: none; } /* con un aviso de SMHI, el texto de estado deja sitio (queda el punto de color) */
+/* Candados y enchufes con el color de su lugar (van después de las reglas generales de botones del tema) */
+.sheet-wrap .btn.lock-btn.zone { border: .25rem solid var(--zc, var(--line)); color: var(--zc, var(--text)); background: rgba(255, 255, 255, .7); }
+.sheet-wrap .btn.lock-btn.zone.open { background: var(--zc, var(--sun)); border-color: var(--zc, var(--sun)); color: #fff; }
+.sheet-wrap .plan .lamp.plug.on .dot { fill: var(--zc); stroke: var(--zc); }
+.sheet-wrap .plan .lamp.plug.on .halo { fill: rgba(224, 69, 123, .25); }

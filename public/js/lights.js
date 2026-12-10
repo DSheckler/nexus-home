@@ -174,7 +174,11 @@
     if (ct) { args.ct = Math.max(2700, Math.min(6500, Math.round(ct))); if (on === undefined && !c.stay) on = true; }
     if (on !== undefined) args.on = on;
     if (!Object.keys(args).length) throw new Error("Orden no válida");
+    // Se muestra el cambio al instante; si un aparato no responde, vuelve a como estaba
+    const before = list.map((b) => b.on);
+    if (args.on !== undefined) { list.forEach((b) => { b.on = args.on; }); redraw(); }
     const res = await Promise.allSettled(list.map((b) => setOne(b, args)));
+    list.forEach((b, i) => { if (res[i].status !== "fulfilled") b.on = before[i]; });
     list.forEach((b, i) => {
       if (res[i].status !== "fulfilled") return;
       const cur = bulbs.find((x) => x.id === b.id);
@@ -231,6 +235,7 @@
   }
 
   let listeners = [];
+  const redraw = () => { listeners = listeners.filter((f) => { try { return f() !== false; } catch { return false; } }); };
   function changed() {
     report();
     listeners = listeners.filter((f) => { try { return f() !== false; } catch { return false; } });
@@ -244,7 +249,9 @@
   }
 
   // Orden que llega de un celular por el servidor
+  const seen = new Set();
   async function fromPhone(m) {
+    if (m.id) { if (seen.has(m.id)) return; seen.add(m.id); if (seen.size > 200) seen.delete(seen.values().next().value); }
     try { const r = await apply(m.cmd || {}); report({ id: m.id, ok: true, msg: r && r.failed ? `${r.failed} no respondieron` : (r && r.msg) || "" }); }
     catch (e) { report({ id: m.id, ok: false, msg: e.message }); }
   }
@@ -424,8 +431,9 @@
     }, true);
     box.addEventListener("input", (e) => { const z = e.target.closest && e.target.closest("[data-lock]"); if (z) touchLock(z.dataset.lock); }, true);
     let touching = 0;
-    box.addEventListener("pointerdown", () => { touching = Date.now() + 60000; });
-    box.addEventListener("pointerup", () => { touching = Date.now() + 1500; });
+    const onRange = (e) => e.target.closest && e.target.closest('input[type="range"]');
+    box.addEventListener("pointerdown", (e) => { if (onRange(e)) touching = Date.now() + 60000; });
+    box.addEventListener("pointerup", (e) => { touching = onRange(e) ? Date.now() + 1500 : 0; });
     box.addEventListener("pointercancel", () => { touching = Date.now() + 1500; });
     let energy = null;
     const fmt = (x, d) => Number(x || 0).toFixed(d).replace(".", ",");
@@ -455,7 +463,7 @@
         const el = e.currentTarget; el.disabled = true;
         try {
           if (openGs.length === gs.length) await apply({ target: "all", on: v });
-          else for (const g of openGs) { openGs.forEach((x) => touchLock(groupKey(x.name))); await (g.name === "Sin nombre" ? Promise.all(g.bulbs.map((b) => apply({ target: b.id, on: v }))) : apply({ target: g.name, on: v })); }
+          else { openGs.forEach((x) => touchLock(groupKey(x.name))); await Promise.all(openGs.map((g) => g.name === "Sin nombre" ? Promise.all(g.bulbs.map((b) => apply({ target: b.id, on: v }))) : apply({ target: g.name, on: v }))); }
           status.textContent = "";
         } catch (err) { status.textContent = err.message; }
         el.disabled = false;
@@ -482,7 +490,7 @@
           bri.addEventListener("change", () => send({ brightness: Number(bri.value), stay: true }).catch((e) => { status.textContent = e.message; }));
           ct.addEventListener("change", () => send({ ct: Number(ct.value), stay: true }).catch((e) => { status.textContent = e.message; }));
           const k = groupKey(g.name), shut = isLocked(k);
-          return h("div", { class: "light-row" + (on ? " on" : "") + (shut ? " locked" : ""), "data-lock": k, "data-lock-name": g.name },
+          return h("div", { class: "light-row" + (on ? " on" : "") + (shut ? " locked" : ""), "data-lock": k, "data-lock-name": g.name, style: "--zc:" + zoneColor(g.name) },
             h("div", { class: "light-head" },
               zoneLock(k, g.name),
               h("span", { class: "ic", html: N.ICON.bulb }),
@@ -504,7 +512,7 @@
         ...plugsOnly().sort((a, b) => (a.name || "").localeCompare(b.name || "", "es", { numeric: true })).map((b) => {
           const on = b.on && !b.off;
           const kr = energy && energy.bulbs && energy.bulbs[b.id] ? ` · ${fmt(energy.bulbs[b.id].kr, 2)} kr este mes` : "";
-          return h("div", { class: "light-row plug" + (on ? " on" : "") + (isLocked(PLUGS) ? " locked" : ""), "data-lock": PLUGS, "data-lock-name": "Enchufes" },
+          return h("div", { class: "light-row plug" + (on ? " on" : "") + (isLocked(PLUGS) ? " locked" : ""), "data-lock": PLUGS, "data-lock-name": "Enchufes", style: "--zc:" + PLUG_COLOR },
             h("div", { class: "light-head" },
               h("span", { class: "ic", html: N.ICON.plug }),
               h("div", { class: "light-name" }, h("b", {}, b.name || "Enchufe sin nombre"),
@@ -570,6 +578,16 @@
   // Uno por habitación y otro para los enchufes. Todo parte bloqueado; cada candado se
   // vuelve a cerrar solo tras 30 s sin tocar nada en esa zona.
   const PLUGS = "enchufes";
+  // Un color por lugar (el mismo en el plano, su candado y el celular); los enchufes tienen el suyo
+  const ZONE_COLORS = { "salon": "#7f8a96", "cocina": "#d9822b", "dormitorio 1": "#4f86e0", "dormitorio 2": "#8e62d0", "recibidor": "#3fa88c", "bano": "#2fa3c7" };
+  const SPARE = ["#c75b7a", "#8a9a3b", "#b8873a", "#4fa7a0", "#a06bb5"];
+  const PLUG_COLOR = "#e0457b";
+  function zoneColor(name) {
+    const f = fold(name || "");
+    if (ZONE_COLORS[f]) return ZONE_COLORS[f];
+    let hsh = 0; for (const ch of f) hsh = (hsh * 31 + ch.charCodeAt(0)) >>> 0;
+    return SPARE[hsh % SPARE.length];
+  }
   const groupKey = (name) => "room:" + fold(name || "Sin nombre");
   const keyOf = (b) => isPlug(b) ? PLUGS : groupKey(roomOf(b) || (b.name || "").trim() || "Sin nombre");
   const unlocked = new Map(); // zona → temporizador
@@ -597,6 +615,7 @@
   function zoneLock(k, name, withName) {
     const shut = isLocked(k);
     const b = N.h("button", { class: "btn lock-btn zone" + (shut ? "" : " open") + (withName ? " named" : ""), type: "button",
+      style: "--zc:" + (k === PLUGS ? PLUG_COLOR : zoneColor(name)),
       "aria-pressed": shut ? "false" : "true", "aria-label": (shut ? "Desbloquear " : "Bloquear ") + name,
       html: N.ICON[shut ? "lock" : "unlock"],
       onclick: (e) => { e.stopPropagation(); setLock(k, !shut); } });
@@ -702,8 +721,9 @@
       svg.addEventListener("touchstart", (e) => { if (edit && e.target.closest && e.target.closest(".lamp")) e.preventDefault(); }, { passive: false });
       svg.addEventListener("touchmove", (e) => { if (edit) e.preventDefault(); }, { passive: false });
       for (const r of plan.rooms || []) {
-        svg.append(sv("rect", { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.8, class: "room" }));
-        svg.append(sv("text", { x: r.x + 1.6, y: r.y + 3.4, class: "room-name" }, r.name));
+        const col = zoneColor(r.name);
+        svg.append(sv("rect", { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.8, class: "room", style: `fill:${col}22;stroke:${col}` }));
+        svg.append(sv("text", { x: r.x + 1.6, y: r.y + 3.4, class: "room-name", style: `fill:${col}` }, r.name));
       }
       if (trayH) svg.append(sv("text", { x: 2, y: H + 3.6, class: "room-name" }, edit ? "Sin ubicar: arrástralas a su lugar" : "Sin ubicar"));
       bulbs.forEach((b, i) => {
@@ -713,8 +733,10 @@
         // Nombre solo si no es el de la habitación (o el número al ubicarlas)
         // Solo lo que distingue a la ampolleta dentro de su habitación («2» en «Cocina 2»)
         const label = edit ? String(i + 1) : !b.name ? String(i + 1) : room && fold(b.name).startsWith(fold(room.name)) ? b.name.slice(room.name.length).trim() : b.name;
-        const g = sv("g", { class: "lamp" + (isPlug(b) ? " plug" : "") + (b.on && !b.off ? " on" : "") + (b.off ? " off" : ""), transform: `translate(${p.x} ${p.y})`, role: "button", tabindex: "0", "aria-label": (b.name || "Ampolleta " + (i + 1)) + (b.on ? ", prendida" : ", apagada") });
-        g.append(sv("circle", { r: 4.2, class: "halo" }), sv("circle", { r: 2.2, class: "dot" }));
+        const g = sv("g", { class: "lamp" + (isPlug(b) ? " plug" : "") + (b.on && !b.off ? " on" : "") + (b.off ? " off" : ""), transform: `translate(${p.x} ${p.y})`, role: "button", tabindex: "0", "aria-label": (b.name || "Ampolleta " + (i + 1)) + (b.on ? ", prendida" : ", apagada"),
+          style: "--zc:" + (isPlug(b) ? PLUG_COLOR : zoneColor(room ? room.name : roomOf(b))) });
+        // Zona de toque más grande que el dibujo, para que sea fácil acertarle con el dedo
+        g.append(sv("circle", { r: 5.5, class: "hit" }), sv("circle", { r: 4.2, class: "halo" }), sv("circle", { r: 2.2, class: "dot" }));
         if (label) g.append(sv("text", { y: 6.4, class: "lamp-name" }, label));
         attach(g, svg, b, p, H);
         svg.append(g);
