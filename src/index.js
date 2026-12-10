@@ -24,7 +24,7 @@ import { handlePush, startWatches, ensureWatches, watchStatus } from "./gcalpush
 export { HomeHub } from "./hub.js";
 
 // Cambiar en cada publicación: la tablet se recarga sola al detectarlo.
-const VERSION = "1.35.6";
+const VERSION = "1.36.1";
 
 // Todo lo de la casa en una sola petición para el panel
 // Orden de luces validada: { target, on?, toggle?, brightness?, ct?, tone? }
@@ -45,10 +45,11 @@ function lightCmd(b) {
   if (b.kind === "plug" || b.kind === "light") c.kind = b.kind;
   if (typeof b.on === "boolean") c.on = b.on;
   if (b.toggle) c.toggle = true;
+  if (b.stay) c.stay = true; // ajustar brillo o tono sin prender
   if (Number(b.brightness) > 0) c.brightness = Math.max(1, Math.min(100, Math.round(Number(b.brightness))));
   if (Number(b.ct) > 0) c.ct = Math.max(2700, Math.min(6500, Math.round(Number(b.ct))));
   if (["calida", "neutra", "fria"].includes(b.tone)) c.tone = b.tone;
-  return Object.keys(c).filter((k) => k !== "kind").length > 1 ? c : null;
+  return Object.keys(c).filter((k) => k !== "kind" && k !== "stay").length > 1 ? c : null;
 }
 
 // Si la orden de voz o del asistente vino de un celular, la tele y las luces las ejecuta la tablet

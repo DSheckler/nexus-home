@@ -122,7 +122,7 @@ async function shellyPerDay(env, month) {
 function dailyRate(readings, month, inv, shelly) {
   if (inv && inv.items && inv.items.length) {
     const sum = inv.items.reduce((t, a) => t + kwhDay(a) * (a.count || 1), 0) + (shelly || 0);
-    return { perDay: sum, basis: `los equipos de la casa (${round(sum, 1)} kWh al día${shelly ? ", con lo que miden los Shelly" : ""})` };
+    return { perDay: sum, basis: `los equipos de la casa (${String(round(sum, 1)).replace(".", ",")} kWh al día${shelly ? ", con lo que miden los Shelly" : ""})` };
   }
   const [y, m] = month.split("-");
   const lastYear = readings.find((r) => r.month === `${Number(y) - 1}-${m}`);

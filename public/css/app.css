@@ -1040,3 +1040,19 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 .appl-row { display: grid; grid-template-columns: 2.2fr 1.7fr 1fr 1fr auto; gap: .8rem; align-items: center; }
 .appl-row.year { grid-template-columns: 2.2fr 1.7fr 2.08fr auto; }
 .appl-row .ed-input { min-width: 0; }
+
+/* Candado de luces y enchufes */
+.lock-bar { display: flex; align-items: center; gap: 1.2rem; margin: 0 0 1.2rem; flex: none; }
+.lock-btn { display: inline-flex; align-items: center; gap: .8rem; padding: 0 1.8rem; min-height: 5rem; border-radius: 2.5rem; }
+.lock-btn svg { width: 2.4rem; height: 2.4rem; }
+.lock-btn.open { background: var(--sun); color: #1b1406; border-color: var(--sun); }
+.lock-hint { font-size: 1.5rem; color: var(--muted); }
+.lock-bar.nudge .lock-btn { animation: lock-nudge .45s ease; }
+@keyframes lock-nudge { 0%, 100% { transform: none; } 25% { transform: translateX(-.6rem); } 75% { transform: translateX(.6rem); } }
+@media (prefers-reduced-motion: reduce) { .lock-bar.nudge .lock-btn { animation: none; } }
+.lights-list.locked input[type="range"] { pointer-events: none; opacity: .55; }
+.lights-list.locked .lights-all .btn, .lights-list.locked .light-toggle, .lights-list.locked .light-chip { opacity: .5; }
+.plan-top .lock-btn { min-height: 4.4rem; }
+.light-val { min-width: 9rem; text-align: right; font-size: 1.5rem; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.light-slider.idle { opacity: .45; }
+.light-idle { display: block; margin-top: .8rem; font-size: 1.4rem; color: var(--muted); }

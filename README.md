@@ -71,6 +71,9 @@ Runs entirely on Cloudflare's free tier. Built for Sweden (SMHI warnings, SE1–
   solo permite una lista fija de llamadas RPC y las programaciones solo pueden prender o apagar luces y enchufes.
   **Consumo en vivo**: suma de watts de luces y enchufes (cada 5 s con la hoja abierta). **Equipos de la casa** (Luz →
   Equipos): watts × horas o kWh al año de lo siempre encendido; con eso y lo medido por los Shelly se estima el mes.
+  **Candado**: Luces (tablet, plano y celular) parte bloqueado para no prender, apagar ni mover el brillo sin querer al
+  deslizar; se desbloquea con el candado y vuelve a bloquearse solo tras 30 s sin tocar nada. Brillo y tono muestran su %
+  y, con la luz apagada, quedan en pausa (el ajuste nunca la prende).
   Desde el celular, pestaña **Luces**:
   la orden pasa por el servidor a la tablet. La app solo envía órdenes fijas y solo a direcciones privadas; el estado
   se revisa cada minuto (por si alguien usa el interruptor).

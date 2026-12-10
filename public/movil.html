@@ -137,6 +137,17 @@
     .ap-row input, .ap-row select { width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); padding: 0 8px; }
     .ap-row .ap-name { grid-column: 1 / -1; }
     #pwApplEdit { width: 100%; margin: 6px 0 12px; }
+    .lt-lockbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+    .lt-lock { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: 22px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; font-size: 15px; font-weight: 600; flex: none; }
+    .lt-lock.open { background: #e8b86a; border-color: #e8b86a; color: #1b1406; }
+    .lt-lock.nudge { animation: ltNudge .45s ease; }
+    @keyframes ltNudge { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
+    @media (prefers-reduced-motion: reduce) { .lt-lock.nudge { animation: none; } }
+    #lights.locked .lt-sl input { pointer-events: none; opacity: .55; }
+    #lights.locked .lt-all .btn, #lights.locked .lt-head button, #lights.locked .lt-chip { opacity: .5; }
+    .lt-sl.idle { opacity: .45; }
+    .lt-idle { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+    .lt-val { min-width: 74px; text-align: right; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
     .lt-sform { margin-bottom: 8px; }
     .lt-sform select, .lt-sform input { width: 100%; min-height: 46px; box-sizing: border-box; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: 0 10px; }
     #scAdd { width: 100%; margin-bottom: 10px; }
@@ -425,6 +436,10 @@
     </section>
 
     <section id="lights" class="hidden">
+      <div class="lt-lockbar">
+        <button class="lt-lock" type="button" id="ltLock" aria-pressed="false"></button>
+        <span class="meta2" id="ltLockHint">Toca el candado para prender, apagar o ajustar.</span>
+      </div>
       <div class="lt-all">
         <button class="btn" type="button" id="ltAllOn">Prender todas</button>
         <button class="btn off" type="button" id="ltAllOff">Apagar todas</button>
@@ -1228,11 +1243,18 @@
           const sl = (label, attrs, key, end) => {
             const w = el("label", "lt-sl"); const i = document.createElement("input");
             Object.assign(i, { type: "range", ...attrs });
-            i.addEventListener("change", () => { ltSend({ target, [key]: Number(i.value) }); i.blur(); });
+            const v = el("b", "lt-val");
+            const paint = () => { const t = key === "ct" ? Math.round((6500 - Number(i.value)) / 38) + " % cálida" : i.value + " %"; v.textContent = t; i.setAttribute("aria-valuetext", t); };
+            i.addEventListener("input", () => { paint(); ltTouch(); });
+            // Mover el brillo o el tono no prende una luz apagada
+            i.addEventListener("change", () => { ltSend({ target, [key]: Number(i.value), stay: true }); i.blur(); });
             w.append(el("span", "", label), i); if (end) w.append(el("span", "", end));
+            w.append(v); paint();
+            // Apagada: la ampolleta no guarda el ajuste; los controles esperan a que se prenda
+            if (!on) { i.disabled = true; v.textContent = "—"; w.classList.add("idle"); }
             return w;
           };
-          row.append(head, ...(chips ? [chips] : []),
+          row.append(head, ...(chips ? [chips] : []), ...(on ? [] : [el("p", "lt-idle", "Prende la luz para ajustar el brillo y el tono.")]),
             sl("Brillo", { min: 1, max: 100, value: ref.brightness || 100 }, "brightness"),
             sl("Cálida", { min: 2700, max: 6500, step: 100, value: ref.ct || 2700 }, "ct", "Fría"));
           return row;
@@ -1298,6 +1320,35 @@
           ltWait.set(j.id, (ok, msg) => { clearTimeout(t); $("ltState").textContent = ok ? (msg ? "Listo, pero " + msg + "." : "Listo.") : "No se pudo: " + (msg || "la ampolleta no responde"); if (btn) btn.disabled = false; });
         } catch (err) { $("ltState").textContent = "No se pudo enviar: " + (err.message || "error"); if (btn) btn.disabled = false; }
       }
+      // Candado: evita prender, apagar o cambiar el brillo sin querer al deslizar la página
+      let ltLocked = true, ltLockT = null;
+      const LOCK_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="5.5" y="10.5" width="13" height="10" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>';
+      const UNLOCK_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="5.5" y="10.5" width="13" height="10" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 6.8-1.2"/></svg>';
+      function ltSetLock(v) {
+        ltLocked = v; clearTimeout(ltLockT);
+        if (!v) ltLockT = setTimeout(() => ltSetLock(true), 30000);
+        $("lights").classList.toggle("locked", v);
+        const b = $("ltLock");
+        b.innerHTML = (v ? LOCK_SVG : UNLOCK_SVG) + `<span>${v ? "Bloqueado" : "Desbloqueado"}</span>`;
+        b.classList.toggle("open", !v);
+        b.setAttribute("aria-pressed", v ? "false" : "true");
+        b.setAttribute("aria-label", v ? "Desbloquear para hacer cambios" : "Bloquear");
+        $("ltLockHint").textContent = v ? "Toca el candado para prender, apagar o ajustar." : "Se bloquea solo después de 30 segundos sin tocar nada.";
+      }
+      function ltTouch() { if (!ltLocked) { clearTimeout(ltLockT); ltLockT = setTimeout(() => ltSetLock(true), 30000); } }
+      $("ltLock").addEventListener("click", () => ltSetLock(!ltLocked));
+      // Con candado, los toques en botones de luces y enchufes solo avisan
+      for (const id of ["ltList", "ltPlugs", "ltAllOn", "ltAllOff"]) {
+        $(id).addEventListener("click", (e) => {
+          if (!ltLocked) { ltTouch(); return; }
+          if (e.target.closest("button, input")) {
+            e.preventDefault(); e.stopImmediatePropagation();
+            $("ltLockHint").textContent = "Está bloqueado: toca el candado primero.";
+            const b = $("ltLock"); b.classList.remove("nudge"); void b.offsetWidth; b.classList.add("nudge");
+          }
+        }, true);
+      }
+      ltSetLock(true);
       $("ltAllOn").addEventListener("click", (e) => ltSend({ target: "all", on: true }, e.currentTarget));
       $("ltAllOff").addEventListener("click", (e) => ltSend({ target: "all", on: false }, e.currentTarget));
 
