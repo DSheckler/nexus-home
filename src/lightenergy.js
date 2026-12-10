@@ -59,14 +59,18 @@ export async function energySummary(env) {
   if (e.day !== day) t.today = { kwh: 0, kr: 0 };
   if (e.month !== day.slice(0, 7)) { e.prev = { month: e.month, ...t.month }; t.month = { kwh: 0, kr: 0 }; }
   const bulbs = {};
-  for (const [id, b] of Object.entries(e.bulbs || {})) bulbs[id] = { kwh: r3((e.month === day.slice(0, 7) ? b.m || 0 : 0) / 1000), kr: r2(e.month === day.slice(0, 7) ? b.mk || 0 : 0) };
+  const thisMonth = e.month === day.slice(0, 7), thisDay = e.day === day;
+  for (const [id, b] of Object.entries(e.bulbs || {})) bulbs[id] = {
+    kwh: r3((thisMonth ? b.m || 0 : 0) / 1000), kr: r2(thisMonth ? b.mk || 0 : 0),
+    dkwh: r3((thisDay ? b.d || 0 : 0) / 1000), dkr: r2(thisDay ? b.dk || 0 : 0),
+  };
   // Por separado: luces y enchufes
   const st = await env.NEXUS_KV.get("lights", "json").catch(() => null);
   const plugIds = new Set(((st && st.bulbs) || []).filter((b) => b.kind === "plug").map((b) => b.id));
   const part = (plug) => {
-    let kwh = 0, kr = 0;
-    for (const [id, b] of Object.entries(bulbs)) if (plugIds.has(id) === plug) { kwh += b.kwh; kr += b.kr; }
-    return { kwh: r3(kwh), kr: r2(kr) };
+    let kwh = 0, kr = 0, dkwh = 0, dkr = 0;
+    for (const [id, b] of Object.entries(bulbs)) if (plugIds.has(id) === plug) { kwh += b.kwh; kr += b.kr; dkwh += b.dkwh; dkr += b.dkr; }
+    return { kwh: r3(kwh), kr: r2(kr), today: { kwh: r3(dkwh), kr: r2(dkr) } };
   };
   return { ...t, prev: e.prev || null, price: e.price || null, at: e.at, since: e.since || null, bulbs, lights: part(false), plugs: plugIds.size ? part(true) : null };
 }

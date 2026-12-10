@@ -71,8 +71,9 @@ Runs entirely on Cloudflare's free tier. Built for Sweden (SMHI warnings, SE1–
   solo permite una lista fija de llamadas RPC y las programaciones solo pueden prender o apagar luces y enchufes.
   **Consumo en vivo**: suma de watts de luces y enchufes (cada 5 s con la hoja abierta). **Equipos de la casa** (Luz →
   Equipos): watts × horas o kWh al año de lo siempre encendido; con eso y lo medido por los Shelly se estima el mes.
-  **Candado**: Luces (tablet, plano y celular) parte bloqueado para no prender, apagar ni mover el brillo sin querer al
-  deslizar; se desbloquea con el candado y vuelve a bloquearse solo tras 30 s sin tocar nada. Brillo y tono muestran su %
+  **Candados**: cada habitación y los enchufes tienen su propio candado (tablet, plano y celular), para no prender,
+  apagar ni mover el brillo sin querer al deslizar. Todo parte bloqueado; «Desbloquear todo» los abre juntos y cada uno
+  se vuelve a bloquear solo tras 30 s sin tocar nada. «Prender/Apagar todas» actúa solo en las habitaciones abiertas. Brillo y tono muestran su %
   y, con la luz apagada, quedan en pausa (el ajuste nunca la prende).
   Desde el celular, pestaña **Luces**:
   la orden pasa por el servidor a la tablet. La app solo envía órdenes fijas y solo a direcciones privadas; el estado
@@ -98,7 +99,7 @@ Runs entirely on Cloudflare's free tier. Built for Sweden (SMHI warnings, SE1–
 - **Recordatorios que se repiten** («recuérdame cada lunes a las 8 sacar el cartón»).
 - **Suecia**: festivos, cambio de hora, neumáticos de invierno y día del detector de humo.
 - **Aurora boreal** (índice Kp de NOAA y nubosidad), **polen, calidad del aire y UV** (Open-Meteo).
-- **Colegio**: horario y qué llevar cada día; **hora de la familia en otro país**; **modo vacaciones**.
+- **Hora de la familia en otro país**; **modo vacaciones**.
 - **Casa**: luces y enchufes Shelly (opcional).
 
 | | |

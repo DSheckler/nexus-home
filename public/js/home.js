@@ -137,7 +137,7 @@
       data.shopping, (data.garbage || [])[0], new Date().toDateString(),
       data.powerMonth && data.powerMonth.current && [data.powerMonth.current.kr, data.powerMonth.current.why],
       data.reminders, data.chores, data.power && data.power.hourlyContract,
-      data.plants, data.menu, data.school, data.aurora && [data.aurora.chance, data.aurora.when], data.air, data.season,
+      data.plants, data.menu, data.aurora && [data.aurora.chance, data.aurora.when], data.air, data.season,
       data.settings && data.settings.vacation, data.abroad, hourNow(), data.presence, data.errands, N.briefingSlot && (N.briefingSlot() || {}).kind,
     ]);
   }
@@ -590,12 +590,6 @@
     // Aurora boreal (por la tarde-noche)
     const a = data.aurora;
     if (a && a.chance && (h >= 16 || h < 3)) info.push(chip("aurora", "aurora", a.chance === "alta" ? `Auroras posibles esta noche (${a.when})` : `Quizá auroras hacia el norte`, () => N.toast(`Actividad Kp ${String(a.kp).replace(".", ",")}${a.clouds != null ? `, ${a.clouds} % de nubes` : ""}. Mirad al norte, lejos de las luces.`)));
-    // Colegio: por la mañana lo de hoy; por la tarde lo de mañana
-    const sc = data.school;
-    if (sc) {
-      const d = h < 10 ? sc.today : h >= 16 ? sc.tomorrow : null;
-      if (d && d.bring && d.bring.length) out.push(chip("school", "school", `${h >= 16 ? "Mañana " : ""}${sc.name || "Colegio"}: ${d.bring.join(", ")}`, () => N.toast((d.start ? `Entra a las ${d.start}` : "") + (d.end ? `, sale a las ${d.end}` : ""))));
-    }
     // Cena de hoy (por la tarde)
     const m = data.menu && data.menu[0];
     if (m && m.meal && h >= 14 && h < 21) out.push(chip("menu", "menu", `Cena: ${m.meal}`, () => openMenu()));
@@ -684,31 +678,7 @@
     openMenu();
   }
 
-  // ---------- colegio ----------
-  async function openSchool() {
-    const j = await N.api("/api/school").catch(() => null);
-    const s = (j && j.school) || { name: "", days: {} };
-    const name = N.h("input", { class: "ed-input", type: "text", maxlength: "30", value: s.name || "", placeholder: "Nombre (p. ej. Sofía)", "aria-label": "Nombre" });
-    const DAYS = [["1", "Lunes"], ["2", "Martes"], ["3", "Miércoles"], ["4", "Jueves"], ["5", "Viernes"]];
-    const fields = DAYS.map(([k, label]) => {
-      const d = s.days[k] || {};
-      const st = N.h("input", { class: "ed-input t", type: "time", value: d.start || "", "aria-label": label + " entrada" });
-      const en = N.h("input", { class: "ed-input t", type: "time", value: d.end || "", "aria-label": label + " salida" });
-      const br = N.h("input", { class: "ed-input", type: "text", maxlength: "200", value: (d.bring || []).join(", "), placeholder: "Qué llevar (p. ej. ropa de deporte)", "aria-label": label + " llevar" });
-      return { k, st, en, br, row: N.h("li", { class: "school-row" }, N.h("span", { class: "menu-day" }, label), st, en, br) };
-    });
-    const saveBtn = N.h("button", { class: "btn primary", type: "button", onclick: async () => {
-      const days = {};
-      for (const f of fields) days[f.k] = { start: f.st.value, end: f.en.value, bring: f.br.value };
-      try { await N.api("/api/school", { method: "PUT", body: { name: name.value, days } }); N.toast("Horario guardado"); afterSave(); refresh(); }
-      catch (e) { N.toast(e.message); }
-    } }, "Guardar");
-    openSheet("Colegio",
-      N.h("p", { class: "sheet-sub" }, "Por la mañana sale lo que hay que llevar hoy y por la tarde lo de mañana. Los festivos no cuentan."),
-      N.h("div", { class: "list-add" }, name),
-      N.h("ul", { class: "menu-list" }, ...fields.map((f) => f.row)),
-      N.h("div", { class: "sheet-foot" }, N.h("span"), saveBtn));
-  }
+
 
   // ---------- familia en otro país ----------
   const ZONES = [["Chile", "America/Santiago"], ["Argentina", "America/Argentina/Buenos_Aires"], ["España", "Europe/Madrid"], ["México", "America/Mexico_City"],
@@ -787,10 +757,8 @@
   function houseExtras() {
     return N.h("div", { class: "house-extras" },
       N.h("button", { class: "btn ghost", type: "button", onclick: goFrom(openHouse, openPlants) }, "Plantas"),
-      N.h("button", { class: "btn ghost", type: "button", onclick: goFrom(openHouse, openSchool) }, "Colegio"),
       N.h("button", { class: "btn ghost", type: "button", onclick: goFrom(openHouse, openAbroad) }, "Familia lejos"),
       N.h("button", { class: "btn ghost", type: "button", onclick: goFrom(openHouse, openVacation) }, "Vacaciones"),
-      window.NexusTV && window.NexusTV.available() ? N.h("button", { class: "btn ghost", type: "button", onclick: () => window.NexusTV.open() }, "Tele") : null,
       window.NexusLights && window.NexusLights.available() ? N.h("button", { class: "btn ghost", type: "button", onclick: () => window.NexusLights.open() }, "Luces") : null,
       sensorButton());
   }
@@ -824,8 +792,10 @@
         N.h("header", { class: "sheet-head" },
           back ? N.h("button", { class: "btn ghost back", type: "button", onclick: () => { sheetBack = null; sheetTitle = null; back(); } }, "‹ Volver") : null,
           N.h("h2", {}, title),
-          N.h("button", { class: "btn ghost", type: "button", onclick: closeSheet }, "Cerrar")),
-        ...children));
+          N.h("button", { class: "btn ghost", type: "button", onclick: closeSheet }, "Cerrar"),
+          // Botones fijos arriba (no se van al desplazar la hoja)
+          ...children.filter((c) => c && c.classList && c.classList.contains("sheet-tools"))),
+        ...children.filter((c) => !(c && c.classList && c.classList.contains("sheet-tools")))));
     document.body.append(sheet);
   }
   function closeSheet() { if (sheet) sheet.remove(); sheet = null; sheetBack = null; sheetTitle = null; }
@@ -995,7 +965,9 @@
     if (c0 && c0.breakdown) {
       body.push(N.h("ul", { class: "note-list short pw-break" }, ...c0.breakdown.map((r) => N.h("li", { class: "note-row" },
         N.h("span", { class: "note-main" }, N.h("span", { class: "note-text" }, r.name),
-          N.h("span", { class: "note-meta" }, `${kr(r.kwhDay)} kWh al día · ${r.kwhMonth} kWh al mes · ${r.share} %`)),
+          N.h("span", { class: "note-meta" }, r.measured
+            ? `Medido: hoy ${kr(r.measured.today)} kWh · este mes ${kr(r.measured.month)} kWh (${kr(r.measured.monthKr)} kr) · ${r.share} %`
+            : `${kr(r.kwhDay)} kWh al día · ${r.kwhMonth} kWh al mes · ${r.share} %`)),
         N.h("span", { class: "pw-kr" }, "~" + kr0(r.kr) + " kr")))));
       if (c0.billPerDay) body.push(N.h("p", { class: "pw-note" }, `La última factura da ${kr(c0.billPerDay)} kWh al día; la lista suma ${kr(c0.breakdown.reduce((t, r) => t + r.kwhDay, 0))}. Si la diferencia es grande, falta algún equipo o hay que ajustar horas.`));
     } else body.push(N.h("p", { class: "pw-note" }, "Anota los equipos que están siempre encendidos o que usan a diario (refrigerador, router, computador, tele…) y el mes se calcula con ellos y con lo que miden los Shelly."));

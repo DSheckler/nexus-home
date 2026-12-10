@@ -110,13 +110,18 @@ export async function saveAppliances(env, items) {
   return v;
 }
 
-// kWh al día que miden los Shelly este mes (luces y enchufes)
-async function shellyPerDay(env, month) {
+// Lo que miden los propios Shelly este mes, por separado luces y enchufes:
+// kWh de hoy y del mes (leídos de los contadores de cada aparato) y el promedio diario
+async function shellyMeasured(env, month) {
   const e = await energySummary(env).catch(() => null);
-  if (!e || !e.month || !e.month.kwh) return 0;
+  if (!e || !e.month || !e.month.kwh) return null;
   const start = Math.max(Date.parse(month + "-01T00:00:00+01:00"), e.since ? Date.parse(e.since + "T00:00:00+01:00") : 0);
   const days = Math.max(0.5, (Date.now() - start) / 86400000);
-  return e.month.kwh / days;
+  const part = (name, p) => p ? { name, kwhDay: p.kwh / days, measured: { today: p.today ? p.today.kwh : 0, todayKr: p.today ? p.today.kr : 0, month: p.kwh, monthKr: p.kr } } : null;
+  const rows = e.lights || e.plugs
+    ? [part("Luces Shelly (medido)", e.lights), part("Enchufes Shelly (medido)", e.plugs)].filter(Boolean)
+    : [part("Luces y enchufes Shelly (medido)", { ...e.month, today: e.today })].filter(Boolean);
+  return { perDay: e.month.kwh / days, rows };
 }
 
 function dailyRate(readings, month, inv, shelly) {
@@ -225,7 +230,8 @@ export async function powerMonth(env) {
   if (hit && Date.now() - hit.at < 20 * 60 * 1000) return hit.data;
   const readings = await listReadings(env);
   const inv = await getAppliances(env);
-  const shelly = await shellyPerDay(env, month);
+  const meas = await shellyMeasured(env, month);
+  const shelly = meas ? meas.perDay : 0;
   const rate = dailyRate(readings, month, inv, shelly);
   const current = await monthCost(env, month, rate.perDay);
   // Previsión del mes completo al mismo ritmo
@@ -246,7 +252,7 @@ export async function powerMonth(env) {
   if (inv.items.length) {
     const days = current.totalDays, price = current.kwh ? current.kr / current.kwh : 0;
     const rows = inv.items.map((a) => ({ name: a.name + (a.count > 1 ? ` (${a.count})` : ""), kwhDay: kwhDay(a) * (a.count || 1) }));
-    if (shelly) rows.push({ name: "Luces y enchufes Shelly (medido)", kwhDay: shelly, measured: true });
+    if (meas) rows.push(...meas.rows);
     const total = rows.reduce((t, r) => t + r.kwhDay, 0) || 1;
     current.breakdown = rows.sort((a, b) => b.kwhDay - a.kwhDay).map((r) => ({ ...r, kwhDay: round(r.kwhDay, 2), kwhMonth: round(r.kwhDay * days, 1), kr: round(r.kwhDay * days * price), share: round(r.kwhDay / total * 100) }));
     const last = readings.find((r) => r.month === prevMonth(month));

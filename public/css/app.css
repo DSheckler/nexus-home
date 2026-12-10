@@ -1050,9 +1050,18 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 .lock-bar.nudge .lock-btn { animation: lock-nudge .45s ease; }
 @keyframes lock-nudge { 0%, 100% { transform: none; } 25% { transform: translateX(-.6rem); } 75% { transform: translateX(.6rem); } }
 @media (prefers-reduced-motion: reduce) { .lock-bar.nudge .lock-btn { animation: none; } }
-.lights-list.locked input[type="range"] { pointer-events: none; opacity: .55; }
-.lights-list.locked .lights-all .btn, .lights-list.locked .light-toggle, .lights-list.locked .light-chip { opacity: .5; }
-.plan-top .lock-btn { min-height: 4.4rem; }
+/* Candado por zona: cada habitación y los enchufes */
+.light-row.locked input[type="range"] { pointer-events: none; opacity: .55; }
+.light-row.locked .light-toggle, .light-row.locked .light-chip, .lights-all.shut .btn { opacity: .5; }
+.lock-btn.zone { padding: 0; width: 5rem; justify-content: center; flex: none; }
+.lock-btn.zone.named { width: auto; padding: 0 1.6rem; min-height: 4.4rem; font-size: 1.7rem; }
+.light-head .lock-btn.zone { margin-right: .4rem; }
+.lights-sub { display: flex; align-items: center; gap: 1.2rem; }
+.lights-sub h3 { margin: 0; font: inherit; }
+.plan-locks { display: flex; flex-wrap: wrap; gap: .8rem; margin-top: 1rem; }
+/* Botones fijos arriba de la hoja */
+.sheet-head { flex-wrap: wrap; }
+.sheet-head .sheet-tools { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 1rem; margin: 1.4rem 0 0; padding: 0; border: 0; }
 .light-val { min-width: 9rem; text-align: right; font-size: 1.5rem; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
 .light-slider.idle { opacity: .45; }
 .light-idle { display: block; margin-top: .8rem; font-size: 1.4rem; color: var(--muted); }

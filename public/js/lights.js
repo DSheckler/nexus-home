@@ -401,10 +401,28 @@
     const status = h("p", { class: "sheet-sub lights-state" }, bulbs.length ? "" : "Buscando luces en la red…");
     const box = h("div", { class: "lights-list" });
     const use = h("div", { class: "lights-energy" });
-    const lockHint = h("span", { class: "lock-hint" }, "Toca el candado para prender, apagar o ajustar.");
-    const lockBar = h("div", { class: "lock-bar" }, lockButton(box), lockHint);
-    watchLock(lockBar, () => { lockHint.textContent = locked ? "Toca el candado para prender, apagar o ajustar." : "Se bloquea solo después de 30 segundos sin tocar nada."; });
-    guard(box, () => { lockHint.textContent = "Está bloqueado: toca el candado primero."; lockBar.classList.remove("nudge"); void lockBar.offsetWidth; lockBar.classList.add("nudge"); });
+    // Candado de cada habitación y de los enchufes, por separado; «Todo» abre o cierra todos juntos
+    const lockHint = h("span", { class: "lock-hint" });
+    const allLock = h("button", { class: "btn lock-btn", type: "button", onclick: () => { anyLocked() ? unlockAll() : lockAll(); } });
+    const lockBar = h("div", { class: "lock-bar" }, allLock, lockHint);
+    const say = (msg) => { lockHint.textContent = msg; lockBar.classList.remove("nudge"); void lockBar.offsetWidth; lockBar.classList.add("nudge"); };
+    const paintTop = () => {
+      const some = anyLocked();
+      allLock.classList.toggle("open", !some);
+      allLock.innerHTML = N.ICON[some ? "lock" : "unlock"] + `<span>${some ? "Desbloquear todo" : "Bloquear todo"}</span>`;
+      lockHint.textContent = some ? "Cada habitación y los enchufes tienen su candado. Se vuelven a bloquear solos tras 30 s sin tocar nada." : "Todo desbloqueado. Se bloquea solo tras 30 s sin tocar nada.";
+    };
+    watchLock(lockBar, () => { paintTop(); if (box.isConnected) draw(); });
+    // Toque sobre una zona bloqueada: aviso en vez de cambiar
+    box.addEventListener("click", (e) => {
+      const z = e.target.closest && e.target.closest("[data-lock]");
+      if (!z || !e.target.closest("button, input") || e.target.closest(".lock-btn")) return;
+      const k = z.dataset.lock;
+      if (k === "*") return;
+      if (isLocked(k)) { e.preventDefault(); e.stopPropagation(); say(`${z.dataset.lockName} está bloqueado: toca su candado primero.`); }
+      else touchLock(k);
+    }, true);
+    box.addEventListener("input", (e) => { const z = e.target.closest && e.target.closest("[data-lock]"); if (z) touchLock(z.dataset.lock); }, true);
     let touching = 0;
     box.addEventListener("pointerdown", () => { touching = Date.now() + 60000; });
     box.addEventListener("pointerup", () => { touching = Date.now() + 1500; });
@@ -430,10 +448,23 @@
     function draw() {
       drawUse();
       const gs = groups();
+      // «Prender/Apagar todas» actúa solo en las habitaciones desbloqueadas
+      const openGs = gs.filter((g) => !isLocked(groupKey(g.name)));
+      const allTo = (v) => async (e) => {
+        if (!openGs.length) return say("Desbloquea primero las habitaciones que quieras cambiar.");
+        const el = e.currentTarget; el.disabled = true;
+        try {
+          if (openGs.length === gs.length) await apply({ target: "all", on: v });
+          else for (const g of openGs) { openGs.forEach((x) => touchLock(groupKey(x.name))); await (g.name === "Sin nombre" ? Promise.all(g.bulbs.map((b) => apply({ target: b.id, on: v }))) : apply({ target: g.name, on: v })); }
+          status.textContent = "";
+        } catch (err) { status.textContent = err.message; }
+        el.disabled = false;
+      };
+      const part = openGs.length && openGs.length < gs.length ? ` (${openGs.length})` : "";
       box.replaceChildren(
-        h("div", { class: "lights-all" },
-          h("button", { class: "btn primary", type: "button", onclick: act({ target: "all", on: true }) }, "Prender todas"),
-          h("button", { class: "btn", type: "button", onclick: act({ target: "all", on: false }) }, "Apagar todas")),
+        h("div", { class: "lights-all" + (openGs.length ? "" : " shut") },
+          h("button", { class: "btn primary", type: "button", onclick: allTo(true) }, "Prender todas" + part),
+          h("button", { class: "btn", type: "button", onclick: allTo(false) }, "Apagar todas" + part)),
         ...gs.map((g) => {
           const on = g.bulbs.filter((b) => b.on && !b.off).length, n = g.bulbs.length;
           const ref = g.bulbs.find((b) => b.on) || g.bulbs[0];
@@ -450,8 +481,10 @@
           // Mover el brillo o el tono no prende una luz apagada: solo deja el ajuste listo
           bri.addEventListener("change", () => send({ brightness: Number(bri.value), stay: true }).catch((e) => { status.textContent = e.message; }));
           ct.addEventListener("change", () => send({ ct: Number(ct.value), stay: true }).catch((e) => { status.textContent = e.message; }));
-          return h("div", { class: "light-row" + (on ? " on" : "") },
+          const k = groupKey(g.name), shut = isLocked(k);
+          return h("div", { class: "light-row" + (on ? " on" : "") + (shut ? " locked" : ""), "data-lock": k, "data-lock-name": g.name },
             h("div", { class: "light-head" },
+              zoneLock(k, g.name),
               h("span", { class: "ic", html: N.ICON.bulb }),
               h("div", { class: "light-name" }, h("b", {}, g.name),
                 h("small", {}, (n === 1 ? (on ? `Encendida · ${ref.brightness} %` : (g.bulbs[0].off ? "Sin conexión" : "Apagada")) : `${on} de ${n} encendidas`)
@@ -467,11 +500,11 @@
             h("label", { class: "light-slider" + (on ? "" : " idle") }, h("span", {}, "Cálida"), ct, h("span", {}, "Fría"), ctV),
             on ? null : h("small", { class: "light-idle" }, "Prende la luz para ajustar el brillo y el tono."));
         }),
-        ...(plugsOnly().length ? [h("h3", { class: "lights-sub" }, "Enchufes")] : []),
+        ...(plugsOnly().length ? [h("div", { class: "lights-sub" }, zoneLock(PLUGS, "Enchufes"), h("h3", {}, "Enchufes"))] : []),
         ...plugsOnly().sort((a, b) => (a.name || "").localeCompare(b.name || "", "es", { numeric: true })).map((b) => {
           const on = b.on && !b.off;
           const kr = energy && energy.bulbs && energy.bulbs[b.id] ? ` · ${fmt(energy.bulbs[b.id].kr, 2)} kr este mes` : "";
-          return h("div", { class: "light-row plug" + (on ? " on" : "") },
+          return h("div", { class: "light-row plug" + (on ? " on" : "") + (isLocked(PLUGS) ? " locked" : ""), "data-lock": PLUGS, "data-lock-name": "Enchufes" },
             h("div", { class: "light-head" },
               h("span", { class: "ic", html: N.ICON.plug }),
               h("div", { class: "light-name" }, h("b", {}, b.name || "Enchufe sin nombre"),
@@ -479,16 +512,17 @@
               h("button", { class: "btn light-toggle" + (on ? " primary" : ""), type: "button", disabled: b.off,
                 onclick: act({ target: b.id, on: !on }) }, on ? "Apagar" : "Prender")));
         }),
-        h("div", { class: "lights-foot" },
-          hasRpc() ? h("button", { class: "btn ghost", type: "button", onclick: () => openSchedules() }, "Programar") : null,
-          h("button", { class: "btn ghost", type: "button", onclick: openSetup }, plugsOnly().length ? "Nombrar luces y enchufes" : "Nombrar ampolletas"),
-          window.NexusHome.openHouse ? h("button", { class: "btn ghost", type: "button", onclick: () => window.NexusHome.openHouse() }, "Ver en el plano") : null,
-          h("button", { class: "btn ghost", type: "button", onclick: () => { status.textContent = "Buscando luces en la red…"; scan().then(() => { status.textContent = `Encontré ${bulbs.length} luces.`; }).catch((e) => { status.textContent = e.message; }); } }, "Buscar de nuevo")));
+      );
     }
+    const tools = h("div", { class: "sheet-tools lights-foot" },
+      hasRpc() ? h("button", { class: "btn ghost", type: "button", onclick: () => openSchedules() }, "Programar") : null,
+      h("button", { class: "btn ghost", type: "button", onclick: openSetup }, plugsOnly().length ? "Nombrar" : "Nombrar ampolletas"),
+      window.NexusHome.openHouse ? h("button", { class: "btn ghost", type: "button", onclick: () => window.NexusHome.openHouse() }, "Ver en el plano") : null,
+      h("button", { class: "btn ghost", type: "button", onclick: () => { status.textContent = "Buscando luces en la red…"; scan().then(() => { status.textContent = `Encontré ${bulbs.length} luces.`; }).catch((e) => { status.textContent = e.message; }); } }, "Buscar de nuevo"));
     listeners.push(() => { if (!box.isConnected) return false; if (Date.now() < touching) { drawUse(); return; } draw(); });
+    lockAll();
     draw();
-    setLocked(true);
-    window.NexusHome.openSheet(plugsOnly().length ? "Luces y enchufes" : "Luces", status, use, lockBar, box, ticks());
+    window.NexusHome.openSheet(plugsOnly().length ? "Luces y enchufes" : "Luces", tools, status, use, lockBar, box, ticks());
     // Consumo en vivo: mientras la hoja está abierta se lee cada 5 s
     const live = setInterval(() => { if (!box.isConnected) return clearInterval(live); poll().catch(() => {}); }, 5000);
     if (!bulbs.length) scan().then(() => { status.textContent = bulbs.length ? "" : "No encontré luces. ¿Están conectadas al Wi-Fi?"; }).catch((e) => { status.textContent = e.message; });
@@ -532,44 +566,42 @@
 
   const on2 = (b) => b.on && !b.off;
 
-  // ---------- candado: evita cambios sin querer al revisar o deslizar ----------
-  // Bloqueado por defecto; se desbloquea con el candado y se vuelve a bloquear solo tras 30 s sin tocar nada
-  let locked = true, lockTimer = null;
+  // ---------- candados: evitan cambios sin querer al revisar o deslizar ----------
+  // Uno por habitación y otro para los enchufes. Todo parte bloqueado; cada candado se
+  // vuelve a cerrar solo tras 30 s sin tocar nada en esa zona.
+  const PLUGS = "enchufes";
+  const groupKey = (name) => "room:" + fold(name || "Sin nombre");
+  const keyOf = (b) => isPlug(b) ? PLUGS : groupKey(roomOf(b) || (b.name || "").trim() || "Sin nombre");
+  const unlocked = new Map(); // zona → temporizador
   const lockWatch = [];
-  // Avisa a un elemento cuando cambia el candado; se olvida cuando ya no está en pantalla
+  // Avisa a un elemento cuando cambia un candado; se olvida cuando ya no está en pantalla
   function watchLock(el, fn) {
     const born = Date.now();
-    lockWatch.push(() => { if (!el.isConnected && Date.now() - born > 3000) return false; fn(); });
+    for (let i = lockWatch.length - 1; i >= 0; i--) if (lockWatch[i].gone()) lockWatch.splice(i, 1);
+    lockWatch.push({ gone: () => !el.isConnected && Date.now() - born > 3000, fn });
     fn();
   }
-  function setLocked(v) {
-    locked = v;
-    clearTimeout(lockTimer);
-    if (!v) lockTimer = setTimeout(() => setLocked(true), 30000);
-    for (let i = lockWatch.length - 1; i >= 0; i--) { if (lockWatch[i]() === false) lockWatch.splice(i, 1); }
+  function fireLocks() { for (let i = lockWatch.length - 1; i >= 0; i--) { const w = lockWatch[i]; if (w.gone()) lockWatch.splice(i, 1); else w.fn(); } }
+  const isLocked = (k) => !unlocked.has(k);
+  const arm = (k) => { clearTimeout(unlocked.get(k)); unlocked.set(k, setTimeout(() => setLock(k, true), 30000)); };
+  function setLock(k, shut) {
+    if (shut) { clearTimeout(unlocked.get(k)); unlocked.delete(k); } else arm(k);
+    fireLocks();
   }
-  const touchLock = () => { if (!locked) { clearTimeout(lockTimer); lockTimer = setTimeout(() => setLocked(true), 30000); } };
-  function lockButton(scope) {
-    const h = N.h;
-    const b = h("button", { class: "btn lock-btn", type: "button" });
-    const paint = () => {
-      b.classList.toggle("open", !locked);
-      b.innerHTML = N.ICON[locked ? "lock" : "unlock"] + `<span>${locked ? "Bloqueado" : "Desbloqueado"}</span>`;
-      b.setAttribute("aria-pressed", locked ? "false" : "true");
-      b.setAttribute("aria-label", locked ? "Desbloquear para hacer cambios" : "Bloquear");
-      if (scope) scope.classList.toggle("locked", locked);
-    };
-    b.addEventListener("click", () => setLocked(!locked));
-    watchLock(b, paint);
+  const touchLock = (k) => { if (unlocked.has(k)) arm(k); };
+  const zones = () => [...groups().map((g) => groupKey(g.name)), ...(plugsOnly().length ? [PLUGS] : [])];
+  const anyLocked = () => zones().some(isLocked);
+  function lockAll() { for (const t of unlocked.values()) clearTimeout(t); unlocked.clear(); fireLocks(); }
+  function unlockAll() { for (const k of zones()) arm(k); fireLocks(); }
+  // Candado de una zona (botón redondo con el ícono)
+  function zoneLock(k, name, withName) {
+    const shut = isLocked(k);
+    const b = N.h("button", { class: "btn lock-btn zone" + (shut ? "" : " open") + (withName ? " named" : ""), type: "button",
+      "aria-pressed": shut ? "false" : "true", "aria-label": (shut ? "Desbloquear " : "Bloquear ") + name,
+      html: N.ICON[shut ? "lock" : "unlock"],
+      onclick: (e) => { e.stopPropagation(); setLock(k, !shut); } });
+    if (withName) b.append(N.h("span", {}, name));
     return b;
-  }
-  // Toque sobre algo bloqueado: aviso en vez de cambiar
-  function guard(scope, say) {
-    scope.addEventListener("click", (e) => {
-      if (!locked) { touchLock(); return; }
-      if (e.target.closest && e.target.closest("button, input, .lamp") && !e.target.closest(".lock-btn, .lights-foot, .plan-top")) { e.preventDefault(); e.stopPropagation(); say(); }
-    }, true);
-    scope.addEventListener("input", touchLock, true);
   }
 
   // ---------- hoja «Programar» ----------
@@ -661,7 +693,6 @@
     const wrap = h("div", { class: "plan-wrap" });
     const hint = h("p", { class: "sheet-sub plan-hint" });
     const editBtn = h("button", { class: "btn ghost", type: "button" });
-    const planLock = lockButton(null);
     editBtn.addEventListener("click", () => { edit = !edit; draw(); });
 
     function draw() {
@@ -691,8 +722,11 @@
       editBtn.textContent = edit ? "Listo" : "Ubicar luces";
       hint.textContent = !bulbs.length ? "Todavía no hay luces. Se buscan solas en la red." :
         edit ? "Arrastra cada luz a su lugar; tócala para que parpadee. Si no tiene nombre, toma el de la habitación." :
-          locked ? "Bloqueado: toca el candado para prender o apagar desde el plano." : "Toca una luz para prenderla o apagarla.";
-      wrap.replaceChildren(h("div", { class: "plan-top" }, hint, planLock, editBtn), svg);
+          anyLocked() ? "Abre el candado de una habitación para prender o apagar sus luces desde el plano." : "Toca una luz para prenderla o apagarla.";
+      const locks = edit ? null : h("div", { class: "plan-locks" },
+        ...groups().map((g) => zoneLock(groupKey(g.name), g.name, true)),
+        ...(plugsOnly().length ? [zoneLock(PLUGS, "Enchufes", true)] : []));
+      wrap.replaceChildren(h("div", { class: "plan-top" }, hint, editBtn), locks || "", svg);
     }
 
     function attach(g, svg, b, p, H) {
@@ -729,8 +763,9 @@
       });
       g.addEventListener("click", () => {
         if (edit) return;
-        if (locked) { N.toast("Está bloqueado: toca el candado primero"); return; }
-        touchLock();
+        const k = keyOf(b);
+        if (isLocked(k)) { N.toast(`${isPlug(b) ? "Los enchufes están bloqueados" : (roomOf(b) || b.name || "Esa luz") + " está bloqueado"}: toca su candado primero`); return; }
+        touchLock(k);
         if (b.off) return N.toast("Esa luz no responde");
         b.on = !b.on; draw();
         apply({ target: b.id, on: b.on }).catch((err) => { N.toast(err.message); });
@@ -738,7 +773,7 @@
     }
 
     listeners.push(() => { if (!wrap.isConnected) return false; if (!edit) draw(); });
-    setLocked(true);
+    lockAll();
     draw();
     watchLock(wrap, () => { if (!edit) draw(); });
     return wrap;
