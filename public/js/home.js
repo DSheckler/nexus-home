@@ -936,7 +936,7 @@
         const year = Number(a.kwhYear) > 0 || a.mode === "y";
         const name = h("input", { class: "ed-input", type: "text", maxlength: "50", value: a.name || "", placeholder: "Equipo", "aria-label": "Equipo" });
         name.addEventListener("input", () => { a.name = name.value; });
-        const mode = h("select", { class: "ed-input", "aria-label": "Cómo se mide" }, h("option", { value: "w" }, "Watts y horas"), h("option", { value: "y" }, "kWh al año"));
+        const mode = h("select", { class: "ed-input", "aria-label": "Cómo se mide" }, h("option", { value: "w" }, "W × horas"), h("option", { value: "y" }, "kWh al año"));
         mode.value = year ? "y" : "w";
         mode.addEventListener("change", () => { a.mode = mode.value; if (mode.value === "w") delete a.kwhYear; else { a.kwhYear = a.kwhYear || 200; } draw(); });
         const vals = year ? [num(a.kwhYear, "kWh/año", "kWh al año", (v) => { a.kwhYear = Number(v); })]

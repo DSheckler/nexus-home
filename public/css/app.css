@@ -600,7 +600,7 @@ body.night .topline { display: none; }
   padding: 3.2rem 3.6rem;
   overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
 }
-.sheet-head { display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 3; background: var(--panel-solid); margin: -3.2rem -3.6rem 0; padding: 3.2rem 3.6rem 1rem; flex: none; }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; position: sticky; top: -3.2rem; z-index: 3; background: var(--panel-solid); margin: -3.2rem -3.6rem 0; padding: 3.2rem 3.6rem 1rem; flex: none; }
 .sheet-head h2 { margin: 0; font-size: 3.2rem; font-weight: 500; flex: 1; }
 .sheet-head .back { margin-right: 1.6rem; }
 .notice-list { list-style: none; margin: 1rem 0 0; padding: 0; }
@@ -610,6 +610,8 @@ body.night .topline { display: none; }
 .tip-row { padding: 1.4rem 0 1.4rem 2.6rem; border-top: 1px solid var(--line); font-size: 2.1rem; line-height: 1.4; position: relative; }
 .tip-row::before { content: ""; position: absolute; left: .4rem; top: 2.4rem; width: .9rem; height: .9rem; border-radius: 50%; background: var(--sun); }
 .sheet-sub { margin: 1rem 0 2rem; font-size: 2rem; color: var(--muted); }
+/* La hoja completa se desliza: nada se aplasta para caber */
+.sheet > * { flex-shrink: 0; }
 .sheet-foot { display: flex; justify-content: space-between; gap: 1.6rem; margin-top: 2.4rem; }
 
 .al-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
@@ -1000,7 +1002,8 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 .lights-energy > div { display: flex; flex-direction: column; gap: .2rem; padding: 1rem 1.2rem; border-radius: 1.2rem; background: var(--chip, rgba(127,127,127,.12)); }
 .lights-sub { margin: 1.6rem 0 .4rem; font-size: 1.5rem; font-weight: 600; opacity: .75; }
 .light-row.plug.on { border-color: rgba(127, 200, 169, .7); }
-.sched-form { display: grid; grid-template-columns: 2fr 1fr 1fr 1.3fr auto; gap: 1rem; margin: 0 0 1.4rem; flex: none; }
+.sched-form { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem; margin: 0 0 1.4rem; flex: none; }
+.sched-form > :first-child { grid-column: 1 / 3; }
 .sched-form .ed-input { min-width: 0; }
 .light-row.sched .light-head { gap: 1rem; }
 .light-row.sched.paused { opacity: .55; }
@@ -1034,6 +1037,6 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 
 /* Equipos de la casa */
 .appl-list { display: flex; flex-direction: column; gap: .8rem; margin-bottom: 1.4rem; }
-.appl-row { display: grid; grid-template-columns: 2.4fr 1.4fr 1fr 1fr auto; gap: .8rem; align-items: center; }
-.appl-row.year { grid-template-columns: 2.4fr 1.4fr 2fr auto; }
+.appl-row { display: grid; grid-template-columns: 2.2fr 1.7fr 1fr 1fr auto; gap: .8rem; align-items: center; }
+.appl-row.year { grid-template-columns: 2.2fr 1.7fr 2.08fr auto; }
 .appl-row .ed-input { min-width: 0; }

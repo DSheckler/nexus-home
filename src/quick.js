@@ -80,6 +80,13 @@ async function lightTarget(env, raw, kind) {
     return { target: room, label: (mine.length > 1 ? "las luces de " : "la luz de ") + room, bulbs: mine };
   }
   const hit = names.find((n) => f(n) === r) || rooms.find((n) => f(n).includes(r) || r.includes(f(n))) || names.find((n) => f(n).includes(r) || r.includes(f(n)));
+  // Si no es una ampolleta puede ser un enchufe con luces («Luces balcón», la guirnalda del árbol…)
+  if (!hit) {
+    const plugs = ((st && st.bulbs) || []).filter((b) => b.kind === "plug" && b.name);
+    const g = (s) => f(s).replace(/^(enchufe|luces|luz) (de la |del |de |en el |en la |en )?/, "");
+    const p = plugs.find((b) => f(b.name) === r || g(b.name) === r) || plugs.find((b) => g(b.name).includes(r) || r.includes(g(b.name)) || f(b.name).split(" ").includes(r));
+    if (p) return { target: p.id, label: /^(enchufe|luces|luz)/i.test(p.name) ? p.name.charAt(0).toLowerCase() + p.name.slice(1) : "el enchufe " + p.name, kind: "plug", bulbs: [p] };
+  }
   if (!hit) return { err: `No encuentro una luz llamada «${originalTail(ORIGINAL.text, r) || r}».` + (rooms.length || names.length ? ` Las que tengo son: ${(rooms.length ? rooms : names).join(", ")}.` : " Pónganles nombre en Casa → Luces.") };
   const mine = bulbs.filter((b) => b.name === hit || b.room === hit);
   return { target: hit, label: (mine.length > 1 ? "las luces de " : "la luz de ") + hit, bulbs: mine };
@@ -172,7 +179,7 @@ const INTENTS = [
     if (t.err) return t.err;
     if (!plug && t.target === "all") return "Para programar, dime qué luz o habitación. Por ejemplo: prende las luces del salón a las 20:00.";
     const time = `${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
-    changed.lights = { schedule: { target: t.target, kind: plug ? "plug" : "light", on, time, days } };
+    changed.lights = { schedule: { target: t.target, kind: plug || t.kind === "plug" ? "plug" : "light", on, time, days } };
     const when = { daily: "todos los días", weekdays: "de lunes a viernes", weekend: "los sábados y domingos", once: "" }[days];
     return `Listo, ${on ? "prendo" : "apago"} ${t.label} ${when ? when + " " : ""}a las ${time}.${days === "once" ? " Solo esta vez; si lo quieres siempre, di «todos los días»." : ""}`;
   } },
@@ -199,7 +206,7 @@ const INTENTS = [
     const on = !/^apag/.test(m[1]);
     const t = await lightTarget(env, m[2] ? "" : m[9]);
     if (t.err) return t.err;
-    changed.lights = { target: t.target, on };
+    changed.lights = { target: t.target, on, ...(t.kind ? { kind: t.kind } : {}) };
     return `${on ? "Prendiendo" : "Apagando"} ${t.label}.`;
   } },
   // "luz de la cocina al 30 %", "pon las luces al 50"
@@ -527,7 +534,16 @@ const INTENTS = [
     const st = await env.NEXUS_KV.get("lights", "json");
     const bulbs = (st && st.bulbs) || [];
     const f = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
-    const hitB = bulbs.find((b) => f(b.room) === m[3] || f(b.name) === m[3]);
+    let hitB = bulbs.find((b) => f(b.room) === m[3] || f(b.name) === m[3]);
+    // «prende el árbol» → enchufe «Enchufe chimenea y árbol»; «apaga el termo» → enchufe «Termo»
+    if (!hitB && m[3].length >= 4) {
+      const p = bulbs.filter((b) => b.kind === "plug" && b.name && f(b.name).split(" ").includes(m[3]));
+      if (p.length === 1) {
+        const on = !/^apag/.test(m[1]);
+        changed.lights = { target: p[0].id, kind: "plug", on };
+        return `${on ? "Prendiendo" : "Apagando"} ${/^(enchufe|luces|luz)/i.test(p[0].name) ? p[0].name.charAt(0).toLowerCase() + p[0].name.slice(1) : "el enchufe " + p[0].name}.`;
+      }
+    }
     if (!hitB) return null;
     const plug = hitB.kind === "plug" && !bulbs.some((b) => b.kind !== "plug" && (f(b.room) === m[3] || f(b.name) === m[3]));
     const t = await lightTarget(env, m[3], plug ? "plug" : undefined);
