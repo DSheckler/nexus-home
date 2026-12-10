@@ -1168,7 +1168,7 @@
         $("tvState").textContent = "Enviando…";
         try {
           const j = await api("/api/tv", { method: "POST", body: { action, arg: arg || "" } });
-          const t = setTimeout(() => { tvWait.delete(j.id); $("tvState").textContent = "La tablet no respondió. ¿Está encendida y con conexión?"; if (btn) btn.disabled = false; }, 15000);
+          const t = setTimeout(() => { tvWait.delete(j.id); $("tvState").textContent = "No llegó respuesta de las luces. Revisa que tengan conexión."; if (btn) btn.disabled = false; }, 15000);
           tvWait.set(j.id, (ok, msg) => { clearTimeout(t); $("tvState").textContent = ok ? "Listo." : "No se pudo: " + (msg || "la TV Box no responde"); if (btn) btn.disabled = false; });
         } catch (err) { $("tvState").textContent = "No se pudo enviar: " + (err.message || "error"); if (btn) btn.disabled = false; }
       }
@@ -1334,7 +1334,7 @@
           }
           // Si en 4 s no llegó la respuesta (conexión en vivo cortada), se pide el estado real
           const slow = setTimeout(loadLights, 4000);
-          const t = setTimeout(() => { ltWait.delete(j.id); $("ltState").textContent = "La tablet no respondió. ¿Está encendida y con conexión?"; loadLights(); }, 15000);
+          const t = setTimeout(() => { ltWait.delete(j.id); $("ltState").textContent = "No llegó respuesta de las luces. Revisa que tengan conexión."; loadLights(); }, 15000);
           ltWait.set(j.id, (ok, msg) => { clearTimeout(t); clearTimeout(slow); $("ltState").textContent = ok ? (msg ? "Listo, pero " + msg + "." : "Listo.") : "No se pudo: " + (msg || "la ampolleta no responde"); if (!ok) loadLights(); });
         } catch (err) { $("ltState").textContent = "No se pudo enviar: " + (err.message || "error"); loadLights(); }
       }

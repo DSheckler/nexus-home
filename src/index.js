@@ -25,7 +25,7 @@ import { handlePush, startWatches, ensureWatches, watchStatus } from "./gcalpush
 export { HomeHub } from "./hub.js";
 
 // Cambiar en cada publicación: la tablet se recarga sola al detectarlo.
-const VERSION = "1.39.0";
+const VERSION = "1.39.1";
 
 // Todo lo de la casa en una sola petición para el panel
 // Orden de luces validada: { target, on?, toggle?, brightness?, ct?, tone? }
@@ -71,10 +71,28 @@ function lightTargets(bulbs, t, kind) {
 }
 const TONE_K = { calida: 2700, neutra: 4000, fria: 6500 };
 
-// Orden de luces por la nube de Shelly (sin pasar por la tablet). Devuelve null si no se pudo.
-async function lightsViaCloud(env, ctx, c, id) {
+// Orden de luces: va a la tablet (red de la casa, rápida) y a la vez a la nube de Shelly
+// (sirve aunque la tablet esté apagada). Gana la que responda primero; como la orden dice
+// explícitamente prender o apagar, que se cumpla dos veces no cambia nada.
+async function sendLights(env, ctx, c, id) {
+  let cmd = c;
+  if (cloudReady(env) && !c.schedule && !c.unschedule) {
+    const st = await env.NEXUS_KV.get("lights", "json").catch(() => null);
+    if (c.toggle && st && Array.isArray(st.bulbs)) {
+      // «Cambiar» no se puede cumplir dos veces: se convierte en prender o apagar
+      const list = lightTargets(st.bulbs, c.target, c.kind);
+      cmd = { ...c, on: !list.some((b) => b.on) }; delete cmd.toggle;
+    }
+    const p = lightsViaCloud(env, ctx, cmd, id, st).catch((e) => console.error("shelly cloud", e));
+    if (ctx) ctx.waitUntil(p);
+  }
+  notify(env, ctx, { type: "lights", id, cmd }, ["full"]);
+}
+
+// Orden por la nube de Shelly. Devuelve null si no se pudo.
+async function lightsViaCloud(env, ctx, c, id, st0) {
   if (!cloudReady(env) || c.schedule || c.unschedule) return null;
-  const st = await env.NEXUS_KV.get("lights", "json");
+  const st = st0 || await env.NEXUS_KV.get("lights", "json");
   if (!st || !Array.isArray(st.bulbs)) return null;
   const list = lightTargets(st.bulbs, c.target, c.kind);
   if (!list.length) return null;
@@ -99,7 +117,6 @@ async function lightsViaCloud(env, ctx, c, id) {
   const failed = Object.keys(r.failed).length;
   const msg = failed ? `${failed} no respondieron` : "";
   notify(env, ctx, { type: "lightsstate", ...st, id, ok: true, msg }, ["family"]);
-  notify(env, ctx, { type: "lightspoll" }, ["full"]); // la tablet lee el estado real enseguida
   return { ok: true, id, done: true, via: "cloud", msg, bulbs: st.bulbs };
 }
 
@@ -109,9 +126,7 @@ function forwardDevices(env, ctx, r, scope) {
   const c = r.changed.lights && lightCmd(r.changed.lights);
   if (c) {
     const id = "li" + Date.now().toString(36);
-    // Por la nube de Shelly si se puede; si no, la tablet
-    const p = lightsViaCloud(env, ctx, c, id).then((done) => { if (!done) return notify(env, ctx, { type: "lights", id, cmd: c }, ["full"]); })
-      .catch(() => notify(env, ctx, { type: "lights", id, cmd: c }, ["full"]));
+    const p = sendLights(env, ctx, c, id).catch(() => notify(env, ctx, { type: "lights", id, cmd: c }, ["full"]));
     if (ctx) ctx.waitUntil(p);
   }
   if (r.changed.tv) notify(env, ctx, { type: "tv", id: "tv" + Date.now().toString(36), action: r.changed.tv.action, arg: String(r.changed.tv.arg || "").slice(0, 80) }, ["full"]);
@@ -632,11 +647,8 @@ async function handleApi(request, env, url, ctx) {
     const c = lightCmd(await body(request));
     if (!c) return json({ ok: false, error: "Orden no válida" }, 400);
     const id = "li" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-    // Primero por la nube de Shelly (si está configurada); si no se puede, la ejecuta la tablet
-    const viaCloud = await lightsViaCloud(env, ctx, c, id);
-    if (viaCloud) return json(viaCloud);
-    notify(env, ctx, { type: "lights", id, cmd: c }, ["full"]);
-    return json({ ok: true, id });
+    await sendLights(env, ctx, c, id);
+    return json({ ok: true, id, cloud: cloudReady(env) });
   }
   if (path === "/api/lights/state" && method === "POST" && scope === "full") {
     const b = await body(request);
