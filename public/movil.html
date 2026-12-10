@@ -1326,6 +1326,12 @@
         ltLocal(cmd);
         try {
           const j = await api("/api/lights", { method: "POST", body: cmd });
+          // Hecho directo por la nube de Shelly: ya viene el estado nuevo
+          if (j.done) {
+            $("ltState").textContent = j.msg ? "Listo, pero " + j.msg + "." : "Listo.";
+            if (Array.isArray(j.bulbs)) { renderLights(j.bulbs, undefined, true); renderUse(ltEnergy, j.bulbs); }
+            return;
+          }
           // Si en 4 s no llegó la respuesta (conexión en vivo cortada), se pide el estado real
           const slow = setTimeout(loadLights, 4000);
           const t = setTimeout(() => { ltWait.delete(j.id); $("ltState").textContent = "La tablet no respondió. ¿Está encendida y con conexión?"; loadLights(); }, 15000);

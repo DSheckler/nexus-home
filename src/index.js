@@ -13,6 +13,7 @@ import { trackEnergy, energySummary } from "./lightenergy.js";
 import { getDevices, controlDevice, setDeviceConfig } from "./devices.js";
 import { loadConfig, config } from "./config.js";
 import { notify } from "./hub.js";
+import { cloudReady, cloudSet, cloudState } from "./shellycloud.js";
 import { powerMonth, saveReading, deleteReading, getAppliances, saveAppliances, APPLIANCE_EXAMPLES } from "./consumption.js";
 import * as P from "./planner.js";
 import { getWeeklyBriefing } from "./weekly.js";
@@ -24,7 +25,7 @@ import { handlePush, startWatches, ensureWatches, watchStatus } from "./gcalpush
 export { HomeHub } from "./hub.js";
 
 // Cambiar en cada publicación: la tablet se recarga sola al detectarlo.
-const VERSION = "1.38.1";
+const VERSION = "1.39.0";
 
 // Todo lo de la casa en una sola petición para el panel
 // Orden de luces validada: { target, on?, toggle?, brightness?, ct?, tone? }
@@ -52,11 +53,67 @@ function lightCmd(b) {
   return Object.keys(c).filter((k) => k !== "kind" && k !== "stay").length > 1 ? c : null;
 }
 
+// Qué aparatos toca una orden (igual que en la tablet): «todas» y las habitaciones son
+// solo luces; un enchufe solo por su nombre o si la orden dice kind "plug"
+const foldS = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+function lightTargets(bulbs, t, kind) {
+  const lights = bulbs.filter((b) => b.kind !== "plug"), plugs = bulbs.filter((b) => b.kind === "plug");
+  const pool = kind === "plug" ? plugs : kind === "light" ? lights : bulbs;
+  if (!t || t === "all" || /^tod/.test(foldS(t))) return kind === "plug" ? [] : lights;
+  const byId = bulbs.filter((b) => b.id === t);
+  if (byId.length) return byId;
+  const f = foldS(t);
+  const byRoom = (kind ? pool : lights).filter((b) => foldS(b.room) === f);
+  if (byRoom.length) return byRoom;
+  let hit = pool.filter((b) => foldS(b.name) === f);
+  if (!hit.length) hit = pool.filter((b) => b.name && (foldS(b.name).includes(f) || f.includes(foldS(b.name))));
+  return hit;
+}
+const TONE_K = { calida: 2700, neutra: 4000, fria: 6500 };
+
+// Orden de luces por la nube de Shelly (sin pasar por la tablet). Devuelve null si no se pudo.
+async function lightsViaCloud(env, ctx, c, id) {
+  if (!cloudReady(env) || c.schedule || c.unschedule) return null;
+  const st = await env.NEXUS_KV.get("lights", "json");
+  if (!st || !Array.isArray(st.bulbs)) return null;
+  const list = lightTargets(st.bulbs, c.target, c.kind);
+  if (!list.length) return null;
+  const args = {};
+  if (typeof c.on === "boolean") args.on = c.on;
+  if (c.toggle) args.on = !list.some((b) => b.on);
+  if (c.brightness) args.brightness = c.brightness;
+  const ct = c.ct || TONE_K[c.tone];
+  if (ct) args.ct = ct;
+  if (args.on === undefined && (args.brightness || args.ct) && !c.stay) args.on = true;
+  if (!Object.keys(args).length) return null;
+  let r;
+  try { r = await cloudSet(env, list, args); } catch (e) { console.error("shelly cloud", e); return null; }
+  if (!r.ok.length) { console.error("shelly cloud falló", JSON.stringify(r.failed)); return null; }
+  for (const b of st.bulbs) if (r.ok.includes(b.id)) {
+    if (args.on !== undefined) b.on = args.on;
+    if (args.brightness) b.brightness = args.brightness;
+    if (args.ct) b.ct = args.ct;
+  }
+  st.at = Date.now();
+  await env.NEXUS_KV.put("lights", JSON.stringify(st)).catch(() => {});
+  const failed = Object.keys(r.failed).length;
+  const msg = failed ? `${failed} no respondieron` : "";
+  notify(env, ctx, { type: "lightsstate", ...st, id, ok: true, msg }, ["family"]);
+  notify(env, ctx, { type: "lightspoll" }, ["full"]); // la tablet lee el estado real enseguida
+  return { ok: true, id, done: true, via: "cloud", msg, bulbs: st.bulbs };
+}
+
 // Si la orden de voz o del asistente vino de un celular, la tele y las luces las ejecuta la tablet
 function forwardDevices(env, ctx, r, scope) {
   if (scope === "full" || !r.changed) return;
   const c = r.changed.lights && lightCmd(r.changed.lights);
-  if (c) notify(env, ctx, { type: "lights", id: "li" + Date.now().toString(36), cmd: c }, ["full"]);
+  if (c) {
+    const id = "li" + Date.now().toString(36);
+    // Por la nube de Shelly si se puede; si no, la tablet
+    const p = lightsViaCloud(env, ctx, c, id).then((done) => { if (!done) return notify(env, ctx, { type: "lights", id, cmd: c }, ["full"]); })
+      .catch(() => notify(env, ctx, { type: "lights", id, cmd: c }, ["full"]));
+    if (ctx) ctx.waitUntil(p);
+  }
   if (r.changed.tv) notify(env, ctx, { type: "tv", id: "tv" + Date.now().toString(36), action: r.changed.tv.action, arg: String(r.changed.tv.arg || "").slice(0, 80) }, ["full"]);
 }
 
@@ -561,12 +618,23 @@ async function handleApi(request, env, url, ctx) {
   // mandan órdenes por aquí y el servidor se las pasa a la tablet.
   if (path === "/api/lights" && method === "GET") {
     const [st, energy] = await Promise.all([env.NEXUS_KV.get("lights", "json"), energySummary(env).catch(() => null)]);
-    return json({ ok: true, ...(st || { bulbs: [] }), energy });
+    // Con la nube de Shelly, el estado se actualiza con lo que dicen los aparatos (si el guardado tiene más de 1 min)
+    if (st && Array.isArray(st.bulbs) && cloudReady(env) && Date.now() - (st.at || 0) > 60000) {
+      try {
+        const real = await cloudState(env, st.bulbs);
+        for (const b of st.bulbs) { const x = real[b.id]; if (!x) continue; b.off = !x.online; if (x.on !== undefined) { b.on = x.on; b.power = Math.round(x.power || 0); if (x.brightness) b.brightness = x.brightness; if (x.ct) b.ct = x.ct; } }
+        st.cloud = true;
+      } catch (e) { console.error("shelly cloud estado", e); }
+    }
+    return json({ ok: true, ...(st || { bulbs: [] }), energy, cloud: cloudReady(env) });
   }
   if (path === "/api/lights" && method === "POST") {
     const c = lightCmd(await body(request));
     if (!c) return json({ ok: false, error: "Orden no válida" }, 400);
     const id = "li" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    // Primero por la nube de Shelly (si está configurada); si no se puede, la ejecuta la tablet
+    const viaCloud = await lightsViaCloud(env, ctx, c, id);
+    if (viaCloud) return json(viaCloud);
     notify(env, ctx, { type: "lights", id, cmd: c }, ["full"]);
     return json({ ok: true, id });
   }

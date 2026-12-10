@@ -1214,6 +1214,9 @@
         const report = (ok, msg) => N.api("/api/tv/result", { method: "POST", body: { id: m.id, ok, msg } }).catch(() => {});
         if (!window.NexusTV.available()) report(false, "La tablet no tiene la app con control de tele");
         else window.NexusTV.run(m.action, m.arg || "").then(() => report(true, "")).catch((e) => report(false, e.message));
+      } else if (m.type === "lightspoll" && window.NexusLights) {
+        // Alguien cambió luces por la nube de Shelly: leer el estado real
+        window.NexusLights.poll().catch(() => {});
       } else if (m.type === "lights" && m.id && window.NexusLights) {
         // Orden de luces desde un celular: la tablet la ejecuta y avisa el resultado
         if (window.NexusLights.available()) window.NexusLights.fromPhone(m);
