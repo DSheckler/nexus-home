@@ -84,9 +84,13 @@ Luces, Sensor, invitados) en una fila compacta abajo. El plano ocupa todo el res
 - **Ubicación automática** (luces sin marca con el nombre exacto de una habitación): grilla con la mayor
   separación posible, bajo el nombre y lejos del candado. Las marcas manuales nunca se mueven.
 - **Candado** arriba a la derecha; en una habitación angosta, abajo, para no tapar el nombre.
-- **Etiquetas**: debajo de la luz; si chocan con otra etiqueta, una luz, el nombre o el candado de una
-  habitación, arriba; si tampoco caben, ocultas (se ven al enfocar y al ubicar). «Sin conexión» nunca
-  se oculta. El Plano de respaldo usa el mismo recorte y la misma regla de etiquetas.
+- **Etiquetas** (`labelLayout`, 1.41.2): el nombre y el texto de estado («Sin conexión»,
+  «Comprobando…») se calculan juntos y evitan puntos (incluido el propio), otras etiquetas, nombres
+  y candados de habitación, y los bordes de su habitación y del dibujo. Orden: nombre debajo y estado
+  bajo él; nombre arriba y estado debajo; ambos arriba; o solo el estado (debajo, arriba, al lado o
+  corrido a un lado). Un nombre que se saldría se corre hacia adentro; si no cabe en ninguna parte se
+  oculta (se ve al enfocar y al ubicar). El estado nunca se oculta: si no hay lugar libre, va donde
+  menos choca. Determinista. El Plano de respaldo usa el mismo recorte y la misma regla.
 
 
 

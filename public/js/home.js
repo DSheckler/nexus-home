@@ -495,9 +495,15 @@
   }
 
   // ---------- invitados: enlace temporal con QR ----------
+  // Lo que se carga después (js/qrcode.js) pide la misma versión que el resto del panel: el
+  // servidor la deja en <meta name="nexus-assets"> al servir el HTML (src/assets.js)
+  function assetUrl(path) {
+    const m = document.querySelector('meta[name="nexus-assets"]'), v = m && m.content;
+    return v ? path + "?v=" + encodeURIComponent(v) : path;
+  }
   function loadQr() {
     if (window.qrcode) return Promise.resolve();
-    return new Promise((ok, fail) => { const s = document.createElement("script"); s.src = "js/qrcode.js"; s.onload = ok; s.onerror = fail; document.head.append(s); });
+    return new Promise((ok, fail) => { const s = document.createElement("script"); s.src = assetUrl("js/qrcode.js"); s.onload = ok; s.onerror = fail; document.head.append(s); });
   }
   function guestButton() {
     return N.h("div", { class: "guest-box" },
@@ -1040,26 +1046,29 @@
     const W = plan.width || 100, H = plan.height || 60, G = window.NexusPlanGeom;
     const known = new Set(devices.map((d) => d.key));
     const pts = Object.entries(plan.marks || {}).filter(([k]) => known.has(k)).map(([, p]) => p);
-    const svg = svgEl("svg", { viewBox: G ? G.viewBoxAttr(G.viewBox(plan, pts)) : `0 0 ${W} ${H}`, preserveAspectRatio: "xMidYMid meet", class: "plan", role: "img", "aria-label": "Plano de la casa" });
+    const vb = G ? G.viewBox(plan, pts) : null;
+    const svg = svgEl("svg", { viewBox: G ? G.viewBoxAttr(vb) : `0 0 ${W} ${H}`, preserveAspectRatio: "xMidYMid meet", class: "plan", role: "img", "aria-label": "Plano de la casa" });
     for (const r of plan.rooms) {
       svg.append(svgEl("rect", { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.8, class: "room" }));
       svg.append(svgEl("text", { x: r.x + 1.6, y: r.y + 3.4, class: "room-name" }, r.name));
     }
     const byKey = new Map(devices.map((d) => [d.key, d]));
-    // Etiquetas sin encimarse (misma regla que la tablet): debajo, arriba o solo al enfocar
-    const items = Object.entries(plan.marks || {}).filter(([k]) => byKey.has(k)).map(([k, p]) => ({ id: k, x: p.x, y: p.y, text: byKey.get(k).name }));
-    const where = G ? G.labelPlan(items, { below: 6.6, obstacles: G.roomObstacles(plan.rooms) }) : new Map();
+    // Nombre y «Sin conexión» sin encimarse ni salirse de su habitación (misma regla que la tablet)
+    const roomOfPt = (x, y) => (plan.rooms || []).find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+    const offline = (d) => (window.NexusDevState ? window.NexusDevState.view(d).connectivity : d.online === false ? "offline" : "online") === "offline";
+    const items = Object.entries(plan.marks || {}).filter(([k]) => byKey.has(k)).map(([k, p]) => ({ id: k, x: p.x, y: p.y, text: byKey.get(k).name, state: offline(byKey.get(k)) ? "Sin conexión" : "", area: G && G.roomArea(roomOfPt(p.x, p.y)) }));
+    const where = G ? G.labelLayout(items, { obstacles: G.roomObstacles(plan.rooms), bounds: vb }) : new Map();
     for (const [key, pos] of Object.entries(plan.marks || {})) {
       const d = byKey.get(key);
       if (!d) continue;
-      const lbl = where.get(key) || "below";
+      const at = where.get(key) || { pos: "below", dx: 0, dy: 6.6, state: { dx: 0, dy: 8.8 } }, lbl = at.pos;
       // Mismo estado visual que el plano de la tablet (devstate.js)
       const DS = window.NexusDevState, v = DS ? DS.view(d) : { cls: "", text: "", connectivity: d.online === false ? "offline" : "online", isOn: !!d.on };
       const g = svgEl("g", { class: "lamp " + v.cls + (v.isOn ? " on" : "") + (v.connectivity === "offline" ? " off" : "") + " lbl-" + lbl, transform: `translate(${pos.x} ${pos.y})`, role: "button", tabindex: "0", "aria-label": d.name + (v.text ? ", " + v.text : "") });
       g.append(svgEl("circle", { r: 3.7, class: "halo" }));
       if (v.connectivity === "offline") g.append(svgEl("circle", { r: 3.3, class: "off-ring" }));
-      g.append(svgEl("circle", { r: 2.2, class: "dot" }), svgEl("text", { y: lbl === "above" ? -4.1 : 6.6, class: "lamp-name" }, d.name));
-      if (v.connectivity === "offline") g.append(svgEl("text", { y: lbl === "below" ? 8.8 : 6.6, class: "lamp-state" }, "Sin conexión"));
+      g.append(svgEl("circle", { r: 2.2, class: "dot" }), svgEl("text", { x: at.dx, y: at.dy, class: "lamp-name" }, d.name));
+      if (v.connectivity === "offline" && at.state) g.append(svgEl("text", { x: at.state.dx, y: at.state.dy, class: "lamp-state" }, "Sin conexión"));
       g.addEventListener("click", async () => {
         if (v.connectivity === "offline") return N.toast(DS ? DS.offlineMessage(d.name) : d.name + " no responde");
         const on = !d.on;

@@ -747,19 +747,21 @@
         }
         svg.append(rg);
       }
-      // Etiquetas sin encimarse: debajo, arriba si choca, o solo al enfocar (regla en plangeom.js)
+      // Nombre y estado sin encimarse ni salirse de su habitación (regla en plangeom.js).
+      // «Sin conexión» / «Comprobando…» entran al cálculo y nunca se ocultan.
       const items = [];
       bulbs.forEach((b, i) => {
         const p = pos.get(b.id);
         if (!p) return;
-        const room = roomAt(plan, p.x, p.y);
-        items.push({ b, i, p, room, id: b.id, x: p.x, y: p.y, text: shortLabel(b, i, room) });
+        const room = roomAt(plan, p.x, p.y), v = DS.view(b);
+        const state = !edit && (v.connectivity === "offline" || v.connectivity === "checking") ? v.text : "";
+        items.push({ b, i, p, room, id: b.id, x: p.x, y: p.y, text: shortLabel(b, i, room), state, area: G.roomArea(room) });
       });
-      const where = G.labelPlan(items, { obstacles: edit ? [] : G.roomObstacles(plan.rooms) });
+      const where = G.labelLayout(items, { obstacles: edit ? [] : G.roomObstacles(plan.rooms), bounds: vb });
       for (const it of items) {
         const { b, i, p, room } = it;
         const v = DS.view(b);
-        const k = keyOf(b), shut = isLocked(k), lbl = where.get(b.id) || "below";
+        const k = keyOf(b), shut = isLocked(k), at = where.get(b.id) || { pos: "below", dx: 0, dy: 6.4, state: null }, lbl = at.pos;
         const g = sv("g", { class: "lamp " + v.cls + (isPlug(b) ? " plug" : "") + (v.isOn && v.canControl ? " on" : "") + (v.connectivity === "offline" ? " off" : "") + (shut ? " locked" : "") + " lbl-" + lbl,
           transform: `translate(${p.x} ${p.y})`, role: "button", tabindex: "0",
           "aria-label": `${b.name || "Ampolleta " + (i + 1)}, ${v.text}${shut && !edit ? ", bloqueado" : ""}`,
@@ -775,10 +777,9 @@
           if (v.connectivity === "offline") badge.append(sv("text", { y: 0.58, class: "conn-mark" }, "!"));
           g.append(badge);
         }
-        const stateText = !edit && (v.connectivity === "offline" || v.connectivity === "checking") ? v.text : "";
-        if (it.text) g.append(sv("text", { y: lbl === "above" ? -4.1 : 6.4, class: "lamp-name" }, it.text));
-        // «Sin conexión» siempre a la vista: debajo del nombre, o en su lugar si el nombre va arriba u oculto
-        if (stateText) g.append(sv("text", { y: lbl === "below" ? 8.6 : 6.4, class: "lamp-state" }, stateText));
+        if (it.text) g.append(sv("text", { x: at.dx, y: at.dy, class: "lamp-name" }, it.text));
+        // «Sin conexión» siempre a la vista, en el lugar libre que calculó labelLayout
+        if (it.state && at.state) g.append(sv("text", { x: at.state.dx, y: at.state.dy, class: "lamp-state" }, it.state));
         attach(g, svg, b);
         DS.pressable(g, { ms: HOLD_MS, enabled: () => !edit, onProgress: progress(g), onHold: () => unlockSector(k),
           onTap: () => tapLamp(b) });

@@ -97,3 +97,100 @@ test("etiquetas: determinista, sin texto = none, y evita nombres de habitación"
   const near = G.labelPlan([{ id: "t", x: 64, y: 21, text: "Termo" }], { obstacles: G.roomObstacles([r]) });
   assert.equal(near.get("t"), "above", "no tapa el nombre «Recibidor» que está justo debajo");
 });
+
+// ── Nombre + «Sin conexión» con bordes (validación real 1.41.1) ─────────────────────────────
+const boxesOf = (items, lay) => {
+  const out = [];
+  for (const it of items) {
+    const v = lay.get(it.id);
+    if (it.text && (v.pos === "below" || v.pos === "above")) out.push({ id: it.id, kind: "name", b: G.textBox(it.x + v.dx, it.y + v.dy, it.text, G.NAME) });
+    if (it.state) { assert.ok(v.state, `${it.id}: el estado nunca se oculta`); out.push({ id: it.id, kind: "state", b: G.textBox(it.x + v.state.dx, it.y + v.state.dy, it.state, G.STATE) }); }
+  }
+  return out;
+};
+const hits = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+const dotBox = (it) => ({ x0: it.x - 2.2, x1: it.x + 2.2, y0: it.y - 2.2, y1: it.y + 2.2 });
+const inRoom = (b, r) => b.x0 >= r.x && b.x1 <= r.x + r.w && b.y0 >= r.y && b.y1 <= r.y + r.h;
+
+// Plano alto tipo 100×90: Cocina con tres luces sin conexión en diagonal, la última cerca del
+// borde de abajo; justo debajo empieza Recibidor con su título; Salón a la derecha
+const cocina = room("Cocina", 32, 1, 34, 32), recibidor = room("Recibidor", 49, 34, 12, 23), salon = room("Salón", 62, 35, 29, 47);
+const ROOMS = [cocina, recibidor, salon];
+const kitchenItems = () => [
+  { id: "c1", x: 45, y: 11, text: "1", state: "Sin conexión", area: G.roomArea(cocina) },
+  { id: "c2", x: 51, y: 17, text: "2", state: "Sin conexión", area: G.roomArea(cocina) },
+  { id: "c3", x: 57, y: 27, text: "3", state: "Sin conexión", area: G.roomArea(cocina) },
+  { id: "d", x: 59, y: 9, text: "Hervidor", area: G.roomArea(cocina) },
+  { id: "t", x: 39, y: 23, text: "Termo", area: G.roomArea(cocina) },
+];
+
+test("etiquetas: caso Cocina — «Sin conexión» no toca otra luz, ni el título de Recibidor, ni sale de la habitación", () => {
+  const items = kitchenItems();
+  const lay = G.labelLayout(items, { obstacles: G.roomObstacles(ROOMS), bounds: G.viewBox({ width: 100, height: 60, rooms: ROOMS }, items) });
+  const boxes = boxesOf(items, lay);
+  const titles = G.roomObstacles(ROOMS);
+  for (const { id, kind, b } of boxes) {
+    for (const other of items) assert.ok(!hits(b, dotBox(other)), `${id} ${kind} toca la luz ${other.id}`);
+    for (const t of titles) assert.ok(!hits(b, t), `${id} ${kind} toca un nombre o candado`);
+    assert.ok(inRoom(b, cocina), `${id} ${kind} se sale de Cocina: ${JSON.stringify(b)}`);
+  }
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) assert.ok(!hits(boxes[i].b, boxes[j].b), `${boxes[i].id}/${boxes[j].id} encimados`);
+});
+
+test("etiquetas: nombre largo cerca del borde se corre hacia adentro o se oculta, nunca se sale", () => {
+  const items = [{ id: "e", x: 66, y: 75, text: "Enchufe lámpara y estante", area: G.roomArea(salon) }];
+  const lay = G.labelLayout(items, { obstacles: G.roomObstacles(ROOMS) });
+  const v = lay.get("e");
+  assert.notEqual(v.pos, "hidden", "cabe corrido hacia adentro");
+  const b = G.textBox(66 + v.dx, 75 + v.dy, items[0].text, G.NAME);
+  assert.ok(inRoom(b, salon), JSON.stringify(b));
+  assert.ok(v.dx > 0, "se corrió hacia adentro (a la derecha)");
+  // Más largo que la habitación: oculto, no afuera
+  const huge = [{ id: "h", x: 66, y: 40, text: "Un nombre larguísimo que no cabe en esta pieza", area: G.roomArea(recibidor) }];
+  assert.equal(G.labelLayout(huge).get("h").pos, "hidden");
+});
+
+test("etiquetas: varias luces sin conexión juntas — ningún estado se encima con puntos, nombres, candados o títulos", () => {
+  // 6 luces a 12 × 11 unidades (≈ la separación del plano real a escala de tablet)
+  const r = room("Dormitorio", 10, 10, 42, 30);
+  const items = [];
+  for (let k = 0; k < 6; k++) items.push({ id: "o" + k, x: 18 + (k % 3) * 12, y: 19 + Math.floor(k / 3) * 11, text: String(k + 1), state: "Sin conexión", area: G.roomArea(r) });
+  const obstacles = G.roomObstacles([r]);
+  const lay = G.labelLayout(items, { obstacles });
+  const boxes = boxesOf(items, lay);
+  for (const { id, kind, b } of boxes) {
+    for (const other of items) assert.ok(!hits(b, dotBox(other)), `${id} ${kind} toca ${other.id}`);
+    for (const t of obstacles) assert.ok(!hits(b, t), `${id} ${kind} toca nombre o candado`);
+    assert.ok(inRoom(b, r), `${id} ${kind} fuera`);
+  }
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) assert.ok(!hits(boxes[i].b, boxes[j].b), `${boxes[i].id}/${boxes[j].id}`);
+});
+
+test("etiquetas: «Sin conexión» se ve aunque no quede ningún lugar libre", () => {
+  const r = room("Closet", 0, 0, 8, 8);
+  const lay = G.labelLayout([{ id: "x", x: 4, y: 4, text: "Luz", state: "Sin conexión", area: G.roomArea(r) }]);
+  assert.ok(lay.get("x").state, "estado siempre presente");
+  assert.equal(lay.get("x").pos, "hidden", "el nombre cede su lugar");
+});
+
+test("etiquetas: determinista — mismo plano, mismas posiciones, en cualquier orden de entrada", () => {
+  const items = kitchenItems(), opts = { obstacles: G.roomObstacles(ROOMS) };
+  const a = G.labelLayout(items, opts), b = G.labelLayout(items.slice().reverse(), opts), c = G.labelLayout(kitchenItems(), opts);
+  const flat = (m) => JSON.stringify([...m.entries()].sort());
+  assert.equal(flat(a), flat(b));
+  assert.equal(flat(a), flat(c));
+});
+
+test("etiquetas: al correr un texto hacia adentro nunca queda sobre su propio punto", () => {
+  const r = room("Cocina", 32, 1, 34, 32);
+  const items = [
+    { id: "c2", x: 51, y: 17, text: "2", state: "Sin conexión", area: G.roomArea(r) },
+    { id: "c3", x: 57, y: 27, text: "3", state: "Sin conexión", area: G.roomArea(r) },
+    { id: "pd", x: 59, y: 9, text: "Hervidor", area: G.roomArea(r) },
+  ];
+  const lay = G.labelLayout(items, { obstacles: G.roomObstacles([r]) });
+  for (const { id, kind, b } of boxesOf(items, lay)) {
+    for (const other of items) assert.ok(!hits(b, dotBox(other)), `${id} ${kind} toca el punto de ${other.id}`);
+    assert.ok(inRoom(b, r), `${id} ${kind} fuera`);
+  }
+});
