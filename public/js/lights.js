@@ -682,7 +682,15 @@
     const hint = h("p", { class: "sheet-sub plan-hint", "aria-live": "polite" });
     const note = h("div", { class: "plan-note", role: "status", "aria-live": "polite", hidden: true });
     const editBtn = h("button", { class: "btn ghost", type: "button" });
-    editBtn.addEventListener("click", () => { edit = !edit; note.hidden = true; draw(); });
+    // Al entrar a «Ubicar luces» se congelan las baldosas visibles (las habitaciones con aparatos):
+    // si se mueve el último aparato de una, su baldosa no desaparece mientras se sigue ubicando.
+    // Al salir, una habitación que quedó sin aparatos deja de mostrarse.
+    let editRooms = null, curGrid = null;
+    editBtn.addEventListener("click", () => {
+      edit = !edit; note.hidden = true; namesOpen = false;
+      editRooms = edit ? new Set(window.NexusPlanGeom.withDevices(plan, [...layout(plan).pos.values()]).rooms) : null;
+      draw();
+    });
     const say = (msg) => { hint.textContent = msg; tempHint = Date.now() + 5000; };
     const sectorName = (k) => k === PLUGS ? "Los enchufes" : ((plan.rooms || []).find((r) => groupKey(r.name) === k) || {}).name || "Ese sector";
     const unlockSector = (k) => {
@@ -748,10 +756,15 @@
     // con «Reintentar» que tocarlo en el plano: no manda órdenes ni se salta candados.
     // grid: el plano en baldosas; el resumen va siempre (tiene su franja) y, si el espacio que queda
     // cambia de forma, las baldosas se vuelven a repartir.
-    function sideSummary(st, vb, pos, dp, isGrid) {
+    function sideSummary(st, vb, pos, dp, isGrid, tray, names) {
       const G = window.NexusPlanGeom;
-      const side = h("aside", { class: "plan-side", "aria-label": "Resumen de aparatos" });
+      const side = h("aside", { class: "plan-side" + (edit ? " editing" : ""), "aria-label": edit ? "Ubicar luces" : "Resumen de aparatos" });
       const fill = () => {
+        if (edit) {
+          // Al ubicar: resumen compacto, los nombres (si se abrieron) y «Sin ubicar»
+          side.replaceChildren(h("p", { class: "side-count" }, "Arrastra cada luz a su lugar. Tócala para que parpadee."), names || "", tray || "");
+          return;
+        }
         const all = bulbs.filter((b) => pos.has(b.id));
         const off = all.filter((b) => DS.view(b).connectivity === "offline");
         const ok = all.length - off.length;
@@ -767,6 +780,7 @@
           }
           rows.push(ul);
         }
+        if (tray) rows.push(tray);
         rows.push(h("ul", { class: "side-legend", "aria-label": "Leyenda" },
           h("li", {}, h("i", { class: "lg-ok" }), "Responde"), h("li", {}, h("i", { class: "lg-off" }), "Sin conexión"),
           h("li", { html: N.ICON.lock }, h("span", {}, "Mantén presionado para desbloquear"))));
@@ -779,6 +793,8 @@
         st.classList.toggle("with-side", d.show);
         st.style.setProperty("--side-w", d.show ? d.width + "px" : "0px");
         if (d.show && !side.isConnected) { fill(); st.prepend(side); } else if (!d.show && side.isConnected) side.remove();
+        // Hoja angosta: sin franja, «Sin ubicar» y «Nombres» vuelven debajo/arriba del plano
+        if (!d.show) { if (names && !names.isConnected) st.before(names); if (tray && !tray.isConnected) st.after(tray); }
         if (isGrid && r.width > 50 && r.height > 50) {
           const a = (r.width - (d.show ? d.width + 16 : 0)) / r.height;
           if (Math.abs(a - gridAspect) / gridAspect > 0.04) { gridAspect = a; if (st.isConnected) requestAnimationFrame(() => { if (st.isConnected && !edit) draw(); }); }
@@ -791,10 +807,12 @@
     function draw() {
       const G = window.NexusPlanGeom;
       const { pos: realPos, tray } = layout(plan);
-      // Para mirar: las habitaciones con aparatos en baldosas iguales que llenan el espacio a la
-      // derecha del resumen. Al ubicar luces se ve el plano real para arrastrar con exactitud.
-      // Nada de esto se guarda.
-      const arr = edit ? null : G.grid(G.withDevices(plan, [...realPos.values()]), gridAspect);
+      // Las habitaciones con aparatos en baldosas iguales que llenan el espacio a la derecha del
+      // resumen, al mirar y al ubicar (mismo plano, mismo tamaño). Un recinto sin aparatos (un baño o
+      // recibidor) no aparece. Al ubicar, lo soltado se convierte a coordenadas del plano guardado.
+      const shown = edit && editRooms ? { ...plan, rooms: (plan.rooms || []).filter((r) => editRooms.has(r)) } : G.withDevices(plan, [...realPos.values()]);
+      const arr = (shown.rooms || []).length ? G.grid(shown, gridAspect) : null;
+      curGrid = arr;
       const dp = arr ? arr.plan : plan;
       const pos = arr ? new Map([...realPos].map(([id, p]) => [id, arr.point(p)])) : realPos;
       const vb = arr ? { x: 0, y: 0, w: dp.width, h: dp.height } : G.viewBox(dp, [...pos.values()]);
@@ -832,7 +850,7 @@
         const state = !edit && (v.connectivity === "offline" || v.connectivity === "checking") ? v.text : "";
         items.push({ b, i, p, room, id: b.id, x: p.x, y: p.y, text: shortLabel(b, i, room), state, area: G.roomArea(room) });
       });
-      const where = G.labelLayout(items, { obstacles: edit ? [] : G.roomObstacles(dp.rooms), bounds: vb });
+      const where = G.labelLayout(items, { obstacles: edit && !arr ? [] : G.roomObstacles(dp.rooms), bounds: vb });
       for (const it of items) {
         const { b, i, p, room } = it;
         const v = DS.view(b);
@@ -875,12 +893,15 @@
         return btn;
       })() : null;
       stage = h("div", { class: "plan-stage" }, svg);
-      if (!edit) sideSummary(stage, vb, pos, dp, !!arr);
       trayBox = trayStrip(tray, svg);
+      // Con baldosas, «Sin ubicar» y «Nombres» van en la franja lateral (así las baldosas miden lo
+      // mismo al mirar y al ubicar); si la hoja es angosta, debajo/arriba del plano como antes.
+      const box = edit && namesOpen ? namesForm() : null;
+      if (!edit || arr) sideSummary(stage, vb, pos, dp, !!arr, trayBox, box);
       const tools = [hint, plugLock || "", edit ? namesBtn : "", editBtn];
-      const box = edit && namesOpen ? namesForm() : "";
-      if (toolbar) { toolbar.replaceChildren(...tools); wrap.replaceChildren(note, box, stage, trayBox || ""); }
-      else wrap.replaceChildren(h("div", { class: "plan-top" }, ...tools), note, box, stage, trayBox || "");
+      const below = arr ? [] : [trayBox || ""], above = arr ? [] : [box || ""];
+      if (toolbar) { toolbar.replaceChildren(...tools); wrap.replaceChildren(note, ...above, stage, ...below); }
+      else wrap.replaceChildren(h("div", { class: "plan-top" }, ...tools), note, ...above, stage, ...below);
     }
 
     // Renombrar habitaciones (al ubicar luces). Solo cambia el nombre guardado de cada habitación;
@@ -889,7 +910,8 @@
     const namesBtn = h("button", { class: "btn ghost", type: "button" }, "Nombres");
     namesBtn.addEventListener("click", () => { namesOpen = !namesOpen; draw(); });
     function namesForm() {
-      const rooms = plan.rooms || [];
+      const rooms = (plan.rooms || []).filter((r) => !editRooms || editRooms.has(r));
+      const others = (plan.rooms || []).filter((r) => !rooms.includes(r)).map((r) => fold(r.name));
       const err = h("p", { class: "names-err", role: "alert" });
       const inputs = rooms.map((r) => h("input", { type: "text", value: r.name, maxlength: "24", autocomplete: "off", "aria-label": "Nombre de " + r.name }));
       const ok = h("button", { class: "btn", type: "submit" }, "Guardar nombres");
@@ -903,6 +925,8 @@
         const want = inputs.map((x) => x.value.trim().replace(/\s+/g, " "));
         if (want.some((v) => !v)) { err.textContent = "Cada habitación necesita un nombre."; return; }
         if (new Set(want.map(fold)).size !== want.length) { err.textContent = "Dos habitaciones no pueden llamarse igual."; return; }
+        // Un recinto sin aparatos (no se muestra) sigue guardado con su nombre
+        if (want.some((v) => others.includes(fold(v)))) { err.textContent = "Ese nombre ya lo usa un recinto sin aparatos del plano guardado. Elige otro."; return; }
         const changes = rooms.map((r, i) => [r.name, want[i]]).filter(([a, b]) => a !== b);
         if (!changes.length) { namesOpen = false; draw(); return; }
         // Luces con nombre automático en las habitaciones que cambian (se miran antes de renombrar)
@@ -966,7 +990,13 @@
       const before = roomOf(b);
       let room = null;
       if (inside(trayBox, x, y)) delete plan.marks[b.id];
-      else if (inside(stage, x, y)) {
+      else if (curGrid) {
+        // Baldosa → plano guardado. En el pasillo, la franja lateral o fuera: no cambia nada.
+        const real = curGrid.unpoint(toPlan(svg, x, y));
+        if (!real || !inside(svg, x, y)) return draw();
+        plan.marks[b.id] = { x: real.x, y: real.y };
+        room = real.room;
+      } else if (inside(stage, x, y)) {
         const q = toPlan(svg, x, y);
         // Solo la luz que se soltó; queda dentro del lienzo del plano
         const W = plan.width || 100, H = plan.height || 60, cl = (v, m) => Math.round(Math.min(m, Math.max(0, v)) * 10) / 10;
@@ -1008,7 +1038,8 @@
 
     // Arrastrar desde «Sin ubicar» al plano (la ficha sigue al dedo)
     function dragChip(chip, b, svg) {
-      let sx = 0, sy = 0, down = false, moved = false;
+      let sx = 0, sy = 0, down = false, moved = false, ghost = null;
+      const endGhost = () => { if (ghost) { ghost.remove(); ghost = null; } chip.classList.remove("dragging"); chip.style.transform = ""; };
       chip.addEventListener("pointerdown", (e) => {
         if (!edit) return;
         e.preventDefault();
@@ -1018,16 +1049,25 @@
       chip.addEventListener("pointermove", (e) => {
         if (!down) return;
         const dx = e.clientX - sx, dy = e.clientY - sy;
-        if (!moved && Math.hypot(dx, dy) > 8) { moved = true; chip.classList.add("dragging"); }
-        if (moved) chip.style.transform = `translate(${dx}px, ${dy}px)`;
+        if (!moved && Math.hypot(dx, dy) > 8) {
+          moved = true; chip.classList.add("dragging");
+          const r = chip.getBoundingClientRect();
+          ghost = chip.cloneNode(true);
+          ghost.classList.add("plan-ghost");
+          Object.assign(ghost.style, { position: "fixed", left: r.left + "px", top: r.top + "px", width: r.width + "px", margin: "0", zIndex: "1000", pointerEvents: "none" });
+          document.body.append(ghost);
+        }
+        if (moved && ghost) ghost.style.transform = `translate(${dx}px, ${dy}px)`;
+        if (trayBox) trayBox.classList.toggle("drop", moved && inside(trayBox, e.clientX, e.clientY));
       });
       chip.addEventListener("pointerup", (e) => {
         if (!down) return;
         down = false;
+        endGhost();
         if (!moved) { cmd(b.ip, "identify", "").catch((err) => N.toast(err.message)); return; }
         dropAt(b, svg, e.clientX, e.clientY);
       });
-      chip.addEventListener("pointercancel", () => { if (down) { down = false; draw(); } });
+      chip.addEventListener("pointercancel", () => { if (down) { down = false; endGhost(); draw(); } });
     }
 
     // No se redibuja mientras el dedo mantiene presionado (se perdería el progreso)

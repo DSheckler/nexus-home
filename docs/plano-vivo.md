@@ -95,12 +95,20 @@ Luces, Sensor, invitados) en una fila compacta abajo. El plano ocupa todo el res
   respaldo usa la misma regla.
 - **Peso visual**: punto 1,9, halo 3,1 y anillo rojo 2,7 (antes 2,2 · 3,7 · 3,2); la zona de toque
   invisible sigue en 5,5.
-- **Habitaciones al mirar** (1.41.6): solo se dibujan las habitaciones con algún aparato
-  (`withDevices`) y cada una ocupa una baldosa igual (`grid`): juntas llenan todo el espacio a la
-  derecha del resumen (4 habitaciones → 2×2), en el orden de lectura de la casa y con un pasillo entre
-  ellas. Cada aparato conserva su posición relativa dentro de su habitación. Si el espacio cambia de
-  forma, se reparten de nuevo. Es solo presentación: al ubicar luces se ve el plano real y lo guardado
-  (habitaciones, `plan.marks`) no cambia. El Plano de respaldo usa las mismas baldosas.
+- **Habitaciones en baldosas** (1.41.6–1.41.7): solo se dibujan las habitaciones con algún aparato
+  (`withDevices`); un baño o recibidor sin aparatos no aparece, ni al mirar ni al ubicar. Cada una
+  ocupa una baldosa igual (`grid`): juntas llenan el espacio a la derecha del resumen (4 → 2×2), en
+  el orden de lectura de la casa y con un pasillo entre ellas. Cada aparato conserva su posición
+  relativa dentro de su habitación. El Plano de respaldo usa las mismas baldosas.
+- **Ubicar luces sobre las baldosas** (1.41.7): «Ubicar luces» muestra exactamente las mismas
+  baldosas y del mismo tamaño. Al soltar, `grid().unpoint(q)` convierte el punto de la baldosa al
+  plano guardado: se toma la fracción dentro del interior útil de la baldosa (4 a los lados, 7 arriba
+  para el nombre, 4 abajo; lo de fuera se ajusta al borde) y se lleva a la habitación real, a ≥ 0,5 de
+  sus bordes. Solo cambia la marca de la luz soltada. Soltar en el pasillo, en la franja lateral o
+  fuera no cambia nada; soltar en «Sin ubicar» (ahora en la franja lateral) quita solo su marca.
+  Las baldosas visibles se congelan al entrar: si se mueve el último aparato de una habitación, su
+  baldosa sigue hasta tocar «Listo»; después deja de mostrarse. «Nombres» muestra solo las
+  habitaciones visibles y no deja usar el nombre de un recinto oculto. Nada se borra del plano guardado.
 - **Renombrar habitaciones** (1.41.6): en «Ubicar luces» → «Nombres». Cada nombre es obligatorio,
   único y de hasta 24 letras. Se guarda solo el nombre de la habitación; las luces con nombre
   automático («Cocina 1») pasan a llamarse como la habitación nueva. Una luz sin conexión conserva su

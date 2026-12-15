@@ -405,3 +405,66 @@ test("baldosas: espacio angosto o alto elige otra grilla; impar centra la últim
   assert.equal(JSON.stringify(p), saved);
   assert.equal(G.grid({ rooms: [] }, 1.5), null);
 });
+
+// ── 1.41.7: ubicar luces sobre las baldosas (baldosa → plano real) ────────────────────────────
+const SIX = () => ({ width: 100, height: 90, rooms: [
+  room("Pieza A", 1, 1, 30, 32), room("Cocina", 32, 1, 34, 32), room("Pieza B", 67, 1, 24, 32),
+  room("Entrada", 49, 34, 12, 23), room("Aseo", 49, 58, 12, 23), room("Living", 62, 35, 29, 47),
+], marks: { a: { x: 10, y: 20 }, c: { x: 45, y: 11 }, b: { x: 75, y: 10 }, l: { x: 75, y: 60 } } });
+const gridOf = (p) => G.grid(G.withDevices(p, Object.values(p.marks)), 1.48);
+
+test("ubicar: con 6 recintos guardados y 2 vacíos, se ven y se ubican solo 4 baldosas", () => {
+  const g = gridOf(SIX());
+  assert.deepEqual(g.plan.rooms.map((r) => r.name), ["Pieza A", "Cocina", "Pieza B", "Living"]);
+  for (const t of g.plan.rooms) {
+    const c = { x: t.x + t.w / 2, y: t.y + t.h / 2 }, r = g.unpoint(c);
+    assert.ok(r && !["Entrada", "Aseo"].includes(r.room.name), "nunca cae en un recinto vacío");
+  }
+});
+
+test("ubicar: ida y vuelta baldosa ↔ plano real dentro de tolerancia", () => {
+  const p = SIX(), g = gridOf(p);
+  for (const q of Object.values(p.marks)) {
+    const back = g.unpoint(g.point(q));
+    assert.ok(Math.abs(back.x - q.x) < 0.15 && Math.abs(back.y - q.y) < 0.15, JSON.stringify([q, back]));
+  }
+  for (const t of g.plan.rooms) for (const [fx, fy] of [[0.3, 0.4], [0.7, 0.8], [0.5, 0.5]]) {
+    const q = { x: t.x + 4 + fx * (t.w - 8), y: t.y + 7 + fy * (t.h - 11) };
+    const again = g.point(g.unpoint(q));
+    assert.ok(Math.abs(again.x - q.x) < 0.5 && Math.abs(again.y - q.y) < 0.5, JSON.stringify([q, again]));
+  }
+});
+
+test("ubicar: soltar en otra baldosa cae dentro de esa habitación real; bordes no se salen", () => {
+  const p = SIX(), g = gridOf(p);
+  const inRoom2 = (q, r) => q.x > r.x && q.x < r.x + r.w && q.y > r.y && q.y < r.y + r.h;
+  for (const t of g.plan.rooms) {
+    const src = p.rooms.find((r) => r.name === t.name);
+    // centro, esquinas de la baldosa (incluido el borde y la franja del título)
+    for (const q of [{ x: t.x + t.w / 2, y: t.y + t.h / 2 }, { x: t.x, y: t.y }, { x: t.x + t.w, y: t.y + t.h }, { x: t.x + 1, y: t.y + 2 }, { x: t.x + t.w - 0.1, y: t.y + t.h / 2 }]) {
+      const r = g.unpoint(q);
+      assert.equal(r.room.name, t.name);
+      assert.ok(inRoom2(r, src), `${t.name}: ${JSON.stringify(q)} → ${r.x},${r.y}`);
+    }
+  }
+});
+
+test("ubicar: soltar en el pasillo o fuera de las baldosas no cambia nada", () => {
+  const g = gridOf(SIX()), [a, b] = g.plan.rooms;
+  assert.equal(g.unpoint({ x: (a.x + a.w + b.x) / 2, y: a.y + a.h / 2 }), null, "pasillo entre baldosas");
+  assert.equal(g.unpoint({ x: -5, y: 10 }), null);
+  assert.equal(g.unpoint({ x: g.plan.width + 1, y: 10 }), null);
+  assert.equal(g.unpoint({ x: 10, y: g.plan.height - 0.5 }), null, "margen inferior");
+  assert.equal(g.unpoint(null), null);
+});
+
+test("ubicar: con el conjunto congelado, mover el último aparato no hace desaparecer la baldosa", () => {
+  const p = SIX();
+  const frozen = new Set(G.withDevices(p, Object.values(p.marks)).rooms);
+  // La única luz de Pieza B se mueve a Cocina
+  p.marks.b = { x: 50, y: 20 };
+  const live = G.withDevices(p, Object.values(p.marks)).rooms.map((r) => r.name);
+  assert.ok(!live.includes("Pieza B"), "sin congelar, la baldosa desaparecería");
+  const g = G.grid({ ...p, rooms: p.rooms.filter((r) => frozen.has(r)) }, 1.48);
+  assert.deepEqual(g.plan.rooms.map((r) => r.name), ["Pieza A", "Cocina", "Pieza B", "Living"]);
+});

@@ -1195,3 +1195,14 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 .room-names input:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .room-names .names-actions { display: flex; align-items: center; justify-content: flex-end; gap: 1rem; }
 .room-names .names-err { flex: 1; margin: 0; color: #e5484d; font-size: 1.5rem; }
+/* «Sin ubicar» y «Nombres» dentro de la franja lateral (plano en baldosas) */
+.plan-side .plan-tray { margin-top: 0; flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
+.plan-side .plan-tray.editing { flex: 1 0 auto; min-height: 12rem; }
+.plan-side .plan-tray-title { margin: 0; }
+.plan-side .plan-chip { justify-content: flex-start; }
+.plan-side.editing .side-count { font-size: 1.5rem; font-weight: 500; color: var(--muted); }
+.plan-side .room-names { margin: 0; padding: 0; background: none; }
+.plan-side .room-names .names-grid { grid-template-columns: 1fr; }
+.plan-side .room-names .names-actions { flex-wrap: wrap; }
+.plan-ghost { cursor: grabbing; box-shadow: 0 1rem 2.4rem rgba(0, 0, 0, .25); opacity: .95; }
+.plan-chip.dragging:not(.plan-ghost) { opacity: .35; box-shadow: none; }

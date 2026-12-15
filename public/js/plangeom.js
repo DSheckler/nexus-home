@@ -370,6 +370,9 @@
       const col = i - row * cols, lead = (W - inRow * tw - (inRow - 1) * gap) / 2; // última fila centrada
       tile.set(r, { ...r, x: r2(lead + col * (tw + gap)), y: r2(gap + row * (th + gap)), w: r2(tw), h: r2(th) });
     });
+    // Interior útil de una baldosa: deja lugar al nombre y al candado arriba y a los bordes
+    const inner = (t) => ({ x0: t.x + 4, x1: t.x + t.w - 4, y0: t.y + 7, y1: t.y + t.h - 4 });
+    const clamp01 = (v) => Math.min(1, Math.max(0, v));
     const point = (p) => {
       if (!p) return p;
       let src = null, bd = Infinity;
@@ -377,13 +380,28 @@
         const dx = Math.max(r.x - p.x, 0, p.x - (r.x + r.w)), dy = Math.max(r.y - p.y, 0, p.y - (r.y + r.h)), d = Math.hypot(dx, dy);
         if (d < bd - 1e-9) { bd = d; src = r; }
       }
-      const t = tile.get(src);
-      // Dentro de la baldosa, dejando lugar al nombre y al candado arriba y a los bordes
-      const ix0 = t.x + 4, ix1 = t.x + t.w - 4, iy0 = t.y + 7, iy1 = t.y + t.h - 4;
-      const fx = Math.min(1, Math.max(0, (p.x - src.x) / src.w)), fy = Math.min(1, Math.max(0, (p.y - src.y) / src.h));
-      return { ...p, x: r2(ix0 + fx * (ix1 - ix0)), y: r2(iy0 + fy * (iy1 - iy0)) };
+      const t = tile.get(src), i = inner(t);
+      const fx = clamp01((p.x - src.x) / src.w), fy = clamp01((p.y - src.y) / src.h);
+      return { ...p, x: r2(i.x0 + fx * (i.x1 - i.x0)), y: r2(i.y0 + fy * (i.y1 - i.y0)) };
     };
-    return { plan: { ...plan, width: W, height: H, rooms: (plan.rooms || []).filter((r) => tile.has(r)).map((r) => tile.get(r)) }, point, cols, rows: rws };
+    // Inversa (para ubicar luces sobre las baldosas): un punto de baldosa → el punto del plano real
+    // dentro de esa habitación (a ≥ 0,5 de sus bordes). Soltar en el pasillo o fuera de las baldosas
+    // devuelve null (no se cambia nada). Devuelve { x, y, room } con room = la habitación guardada.
+    const IN = 0.5;
+    const unpoint = (q) => {
+      if (!q || !Number.isFinite(q.x) || !Number.isFinite(q.y)) return null;
+      for (const src of rooms) {
+        const t = tile.get(src);
+        if (q.x < t.x || q.x > t.x + t.w || q.y < t.y || q.y > t.y + t.h) continue;
+        const i = inner(t), fx = clamp01((q.x - i.x0) / (i.x1 - i.x0)), fy = clamp01((q.y - i.y0) / (i.y1 - i.y0));
+        const m = Math.min(IN, src.w / 4), n = Math.min(IN, src.h / 4);
+        const x = Math.min(src.x + src.w - m, Math.max(src.x + m, src.x + fx * src.w));
+        const y = Math.min(src.y + src.h - n, Math.max(src.y + n, src.y + fy * src.h));
+        return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, room: src };
+      }
+      return null;
+    };
+    return { plan: { ...plan, width: W, height: H, rooms: (plan.rooms || []).filter((r) => tile.has(r)).map((r) => tile.get(r)) }, point, unpoint, cols, rows: rws };
   }
 
   // Resumen al lado del plano: solo si el plano (alto, o en forma de L) deja una franja lateral
