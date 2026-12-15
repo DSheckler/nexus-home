@@ -1034,24 +1034,32 @@
     catch (err) { N.toast(err.message); return false; }
   }
 
+  // Plano de respaldo (navegador sin la app): mismo recorte y tamaño que el de la tablet.
+  // Sus reglas de control no cambian aquí (todavía sin candado; ver docs/plano-vivo.md).
   function floorPlan(plan, devices) {
-    const W = plan.width || 100, H = plan.height || 60;
-    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "plan", role: "img", "aria-label": "Plano de la casa" });
+    const W = plan.width || 100, H = plan.height || 60, G = window.NexusPlanGeom;
+    const known = new Set(devices.map((d) => d.key));
+    const pts = Object.entries(plan.marks || {}).filter(([k]) => known.has(k)).map(([, p]) => p);
+    const svg = svgEl("svg", { viewBox: G ? G.viewBoxAttr(G.viewBox(plan, pts)) : `0 0 ${W} ${H}`, preserveAspectRatio: "xMidYMid meet", class: "plan", role: "img", "aria-label": "Plano de la casa" });
     for (const r of plan.rooms) {
       svg.append(svgEl("rect", { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.8, class: "room" }));
       svg.append(svgEl("text", { x: r.x + 1.6, y: r.y + 3.4, class: "room-name" }, r.name));
     }
     const byKey = new Map(devices.map((d) => [d.key, d]));
+    // Etiquetas sin encimarse (misma regla que la tablet): debajo, arriba o solo al enfocar
+    const items = Object.entries(plan.marks || {}).filter(([k]) => byKey.has(k)).map(([k, p]) => ({ id: k, x: p.x, y: p.y, text: byKey.get(k).name }));
+    const where = G ? G.labelPlan(items, { below: 6.6, obstacles: G.roomObstacles(plan.rooms) }) : new Map();
     for (const [key, pos] of Object.entries(plan.marks || {})) {
       const d = byKey.get(key);
       if (!d) continue;
+      const lbl = where.get(key) || "below";
       // Mismo estado visual que el plano de la tablet (devstate.js)
       const DS = window.NexusDevState, v = DS ? DS.view(d) : { cls: "", text: "", connectivity: d.online === false ? "offline" : "online", isOn: !!d.on };
-      const g = svgEl("g", { class: "lamp " + v.cls + (v.isOn ? " on" : "") + (v.connectivity === "offline" ? " off" : ""), transform: `translate(${pos.x} ${pos.y})`, role: "button", tabindex: "0", "aria-label": d.name + (v.text ? ", " + v.text : "") });
-      g.append(svgEl("circle", { r: 4.2, class: "halo" }));
+      const g = svgEl("g", { class: "lamp " + v.cls + (v.isOn ? " on" : "") + (v.connectivity === "offline" ? " off" : "") + " lbl-" + lbl, transform: `translate(${pos.x} ${pos.y})`, role: "button", tabindex: "0", "aria-label": d.name + (v.text ? ", " + v.text : "") });
+      g.append(svgEl("circle", { r: 3.7, class: "halo" }));
       if (v.connectivity === "offline") g.append(svgEl("circle", { r: 3.3, class: "off-ring" }));
-      g.append(svgEl("circle", { r: 2.2, class: "dot" }), svgEl("text", { y: 6.6, class: "lamp-name" }, d.name));
-      if (v.connectivity === "offline") g.append(svgEl("text", { y: 8.8, class: "lamp-state" }, "Sin conexión"));
+      g.append(svgEl("circle", { r: 2.2, class: "dot" }), svgEl("text", { y: lbl === "above" ? -4.1 : 6.6, class: "lamp-name" }, d.name));
+      if (v.connectivity === "offline") g.append(svgEl("text", { y: lbl === "below" ? 8.8 : 6.6, class: "lamp-state" }, "Sin conexión"));
       g.addEventListener("click", async () => {
         if (v.connectivity === "offline") return N.toast(DS ? DS.offlineMessage(d.name) : d.name + " no responde");
         const on = !d.on;
@@ -1079,7 +1087,8 @@
     // Sin la app de la tablet, las luces que reportó la tablet al servidor
     const serverLights = !local && lights && Array.isArray(lights.bulbs) && lights.bulbs.length > 0;
     if (hasPlan || local || serverLights) {
-      sheet.firstChild.classList.add("wide");
+      // Hoja propia de Casa: casi toda la pantalla, para que el plano sea lo principal
+      sheet.firstChild.classList.add("wide", "house-sheet");
       // Plano y Habitaciones comparten los candados: se cierran al abrir Casa, no al cambiar de vista
       if (local) L.lockAll();
       const views = [];
@@ -1102,8 +1111,11 @@
         const i = views.findIndex(([v]) => v === area.dataset.view), n = (i + (e.key === "ArrowRight" ? 1 : -1) + views.length) % views.length;
         show(views[n][0]); tabs[n].focus();
       });
+      // Aviso y botones del plano en el encabezado (junto al selector), no sobre el dibujo
+      const tools = N.h("div", { class: "house-tools plan-top" });
       function show(v) {
         area.dataset.view = v;
+        tools.replaceChildren();
         tabs.forEach((t) => { const on = t.dataset.view === v; t.setAttribute("aria-selected", String(on)); t.tabIndex = on ? 0 : -1; });
         if (v === "rooms") {
           const box = N.h("div", { class: "house-rooms" });
@@ -1115,15 +1127,20 @@
           tick();
         } else if (local) {
           // Luces Shelly locales sobre el plano (la tablet guarda dónde está cada una)
-          area.replaceChildren(L.planView(plan, (p) => N.api("/api/floorplan", { method: "PUT", body: { plan: p } })));
+          area.replaceChildren(L.planView(plan, (p) => N.api("/api/floorplan", { method: "PUT", body: { plan: p } }), { toolbar: tools }));
         } else {
-          area.replaceChildren(N.h("p", { class: "sheet-sub" }, j && j.devices && j.devices.length ? "Toca una luz para encenderla o apagarla." : "Plano listo. Las luces aparecerán aquí cuando conectes dispositivos Shelly."),
-            floorPlan(plan, (j && j.devices) || []));
+          tools.replaceChildren(N.h("p", { class: "sheet-sub plan-hint" }, j && j.devices && j.devices.length ? "Toca una luz para encenderla o apagarla." : "Plano listo. Las luces aparecerán aquí cuando conectes dispositivos Shelly."));
+          area.replaceChildren(N.h("div", { class: "plan-wrap" }, N.h("div", { class: "plan-stage" }, floorPlan(plan, (j && j.devices) || []))));
         }
       }
       // En la tablet la vista principal es el Plano
       show(views[0][0]);
-      sheet.firstChild.replaceChildren(sheet.firstChild.firstChild, ...(seg ? [seg] : []), area, houseExtras(), guestButton());
+      // El selector va en el encabezado y los extras en una fila compacta bajo el plano:
+      // así no le quitan alto al plano
+      const head = sheet.firstChild.firstChild;
+      const title = head.querySelector("h2");
+      if (title) title.after(...(seg ? [seg] : []), tools); else head.append(...(seg ? [seg] : []), tools);
+      sheet.firstChild.replaceChildren(head, area, N.h("div", { class: "house-foot" }, houseExtras(), guestButton()));
       return;
     }
     if (!j) body.push(N.h("p", { class: "empty" }, "No pude consultar los dispositivos."));

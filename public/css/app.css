@@ -1033,7 +1033,9 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 .plan.editing .lamp { cursor: grab; touch-action: none; }
 .plan.editing .lamp .dot { stroke: var(--sun); stroke-width: .7; }
 .plan .lamp .halo { pointer-events: all; }
-.plan-wrap .plan { max-height: 42rem; }
+/* Escenario del plano: el SVG llena el alto y ancho disponibles sin deformarse (preserveAspectRatio) */
+.plan-stage { position: relative; height: 42rem; margin-top: .8rem; }
+.plan-stage > .plan { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; margin: 0; }
 
 /* Equipos de la casa */
 .appl-list { display: flex; flex-direction: column; gap: .8rem; margin-bottom: 1.4rem; }
@@ -1110,4 +1112,57 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) {
   .plan .holding .hold-ring { transition: none; stroke-dashoffset: 40; }
   .plan .room-g .room { transition: none; }
+}
+
+/* ---------- Hoja Casa: el plano es lo principal ---------- */
+/* Solo esta hoja: casi toda la pantalla con un margen seguro; las demás hojas no cambian */
+.sheet.house-sheet {
+  width: min(122rem, calc(100vw - 2.4rem)); height: calc(100vh - 2.4rem); height: calc(100dvh - 2.4rem); max-height: none;
+  padding: 1.2rem 2.4rem 1.4rem;
+}
+.house-sheet .sheet-head { margin: -1.2rem -2.4rem 0; padding: 1.2rem 2.4rem .8rem; top: -1.2rem; gap: 2rem; flex-wrap: nowrap; }
+.house-sheet .sheet-head h2 { flex: none; font-size: 3rem; }
+.house-sheet .sheet-head .house-seg { margin: 0; font-size: 1.8rem; }
+.house-sheet .sheet-head > .btn:last-child { margin-left: auto; }
+.house-sheet .house-view { flex: 1 1 auto; min-height: 30rem; display: flex; flex-direction: column; }
+.house-sheet .house-view[data-view="rooms"] { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+.house-sheet .plan-wrap { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+/* Aviso y botones del plano dentro del encabezado, entre el selector y «Cerrar» */
+.house-sheet .house-tools { flex: 1 1 auto; min-width: 0; gap: 1.2rem; }
+.house-sheet .house-tools:empty { display: none; }
+.house-sheet .house-tools .plan-hint { flex: 1 1 auto; min-width: 0; font-size: 1.6rem; line-height: 1.3; margin: 0; }
+.house-sheet .house-tools .btn { min-height: 4.6rem; padding: 0 1.6rem; font-size: 1.7rem; }
+.house-sheet .plan-stage { flex: 1 1 0; min-height: 24rem; height: auto; margin-top: .6rem; }
+/* Extras (Plantas, Familia lejos, Vacaciones, Luces, Sensor, invitados): fila compacta bajo el plano */
+.house-foot { flex: none; display: flex; align-items: center; gap: .8rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.house-foot .house-extras { margin: 0; padding: 0; border: 0; flex-wrap: wrap; gap: .8rem; }
+.house-foot .guest-box { margin: 0 0 0 auto; padding: 0; border: 0; }
+.house-foot .guest-box .note-meta { display: none; }
+.house-foot .btn { min-height: 4.6rem; padding: 0 1.8rem; font-size: 1.7rem; }
+
+/* «Sin ubicar»: franja bajo el plano (no achica el dibujo); vacía y fuera de edición no existe */
+.plan-tray { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: .8rem; margin-top: .8rem; padding: .8rem 1rem; border-radius: var(--r-md); border: 1px dashed var(--line); }
+.plan-tray.editing { min-height: 6.4rem; }
+.plan-tray.drop { border-color: var(--sun); background: rgba(232, 145, 47, .10); }
+.plan-tray-title { font-size: 1.5rem; color: var(--muted); margin-right: .4rem; }
+.plan-chip { display: inline-flex; align-items: center; gap: .8rem; min-height: 4.6rem; padding: 0 1.4rem; border-radius: 2.4rem; border: 1px solid var(--line); background: var(--panel); font-size: 1.6rem; cursor: pointer; -webkit-user-select: none; user-select: none; touch-action: manipulation; outline: none; }
+.plan-tray.editing .plan-chip { cursor: grab; touch-action: none; }
+.plan-chip.dragging { position: relative; z-index: 5; cursor: grabbing; box-shadow: 0 1rem 2.4rem rgba(0, 0, 0, .25); }
+.plan-chip:focus-visible { outline: .2rem solid var(--text); outline-offset: .2rem; }
+.plan-chip .chip-dot { width: 1.6rem; height: 1.6rem; border-radius: 50%; border: .25rem solid var(--zc, var(--muted)); background: var(--panel-solid); flex: none; }
+.plan-chip.on .chip-dot { background: var(--sun); border-color: var(--sun); }
+.plan-chip.plug .chip-dot { border-style: dashed; }
+.plan-chip.plug.on .chip-dot { background: var(--zc); border-color: var(--zc); }
+.plan-chip.conn-online .chip-dot { box-shadow: 0 0 0 .3rem rgba(47, 179, 107, .35); }
+.plan-chip.conn-offline { border: .2rem dashed #e5484d; }
+.plan-chip .chip-state { font-size: 1.4rem; color: var(--muted); }
+.plan-chip.conn-offline .chip-state { color: #e5484d; font-weight: 600; }
+.plan-chip.holding { box-shadow: 0 0 0 .3rem var(--zc, var(--sun)); }
+
+/* Menos ruido en el dibujo: nombres de habitación más suaves, etiquetas que no se enciman */
+.plan .room-name { font-weight: 500; opacity: .85; }
+.plan .lamp.lbl-hidden .lamp-name { display: none; }
+.plan .lamp.lbl-hidden:focus-visible .lamp-name, .plan.editing .lamp.lbl-hidden .lamp-name { display: inline; }
+@media (prefers-reduced-motion: reduce) {
+  .plan-chip.dragging { box-shadow: none; }
 }

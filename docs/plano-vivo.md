@@ -66,7 +66,29 @@ Servidor: `POST /api/lights/state` guarda `connectivity` (solo online|checking|o
 al refrescar desde la nube de Shelly, actualiza `connectivity`, `off` y `lastSeenAt`
 (`src/lightstate.js`, probado en `test/lightstate.test.js`).
 
-## Límite actual: Plano de respaldo sin app
+## Tamaño del plano en la tablet (1.41.1)
+
+La hoja Casa tiene su propia clase (`.house-sheet`): casi toda la pantalla (122rem de ancho como máximo
+y el alto de la pantalla menos un margen). El selector «Plano | Habitaciones», el aviso y los botones
+del plano (Enchufes, Ubicar luces) van en el encabezado; los extras (Plantas, Familia lejos, Vacaciones,
+Luces, Sensor, invitados) en una fila compacta abajo. El plano ocupa todo el resto (`.plan-stage`).
+
+`public/js/plangeom.js` (probado en `test/plangeom.test.js`) hace solo cálculos de presentación:
+
+- **Recorte**: el dibujo se ajusta a las habitaciones y luces ubicadas, con un margen pequeño. Si ya
+  llenan el lienzo, el recorte es casi nulo. No cambia `plan.rooms` ni `plan.marks`; al arrastrar, la
+  conversión pantalla → plano usa `getScreenCTM`, que ya incluye el recorte.
+- **«Sin ubicar»** es una franja bajo el plano (no agranda el dibujo). Al ubicar se arrastra desde ahí
+  al plano, y una luz del plano arrastrada a la franja vuelve a «Sin ubicar». Vacía y fuera de edición
+  no ocupa espacio.
+- **Ubicación automática** (luces sin marca con el nombre exacto de una habitación): grilla con la mayor
+  separación posible, bajo el nombre y lejos del candado. Las marcas manuales nunca se mueven.
+- **Candado** arriba a la derecha; en una habitación angosta, abajo, para no tapar el nombre.
+- **Etiquetas**: debajo de la luz; si chocan con otra etiqueta, una luz, el nombre o el candado de una
+  habitación, arriba; si tampoco caben, ocultas (se ven al enfocar y al ubicar). «Sin conexión» nunca
+  se oculta. El Plano de respaldo usa el mismo recorte y la misma regla de etiquetas.
+
+
 
 Sin la app de la tablet (navegador), **Habitaciones** usa los candados y reglas de esta página, pero el
 **Plano de respaldo** (`floorPlan` en `home.js`, aparatos de `/api/devices`) todavía **no tiene candado**:
