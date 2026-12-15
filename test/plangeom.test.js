@@ -339,3 +339,26 @@ test("distribución: no toca lo guardado y es determinista", () => {
   assert.equal(G.arrange({ rooms: [room("Única", 0, 0, 10, 10)] }, 2).moved, false);
   assert.equal(G.arrange({}, 2).moved, false);
 });
+
+// ── 1.41.5: las habitaciones sin aparatos no se dibujan; forma real con pasillo ───────────────
+test("habitaciones vacías: no se dibujan al mirar, pero no se borran", () => {
+  const p = L_PLAN(), saved = JSON.stringify(p);
+  const shown = G.withDevices(p, Object.values(p.marks));
+  assert.deepEqual(shown.rooms.map((r) => r.name), ["Cocina", "Baño", "Living"]);
+  assert.ok(!shown.rooms.some((r) => r.name === "Entrada"), "la entrada sin aparatos no se dibuja");
+  assert.ok(!shown.rooms.some((r) => r.name === "Pieza B"), "una pieza sin aparatos tampoco");
+  assert.ok(shown.rooms.some((r) => r.name === "Baño"), "el baño con un aparato sí");
+  assert.equal(JSON.stringify(p), saved, "lo guardado no cambia");
+  // Sin aparatos en ninguna, o con aparatos en todas: el plano tal cual
+  assert.equal(G.withDevices(p, []), p);
+  assert.equal(G.withDevices({ rooms: [room("X", 0, 0, 10, 10)] }, [{ x: 5, y: 5 }]).rooms.length, 1);
+});
+
+test("forma real: con rows:false solo se agrega el pasillo, nunca se reordenan las filas", () => {
+  const p = L_PLAN(), a = G.arrange(G.withDevices(p, Object.values(p.marks)), 1.93, { rows: false });
+  assert.equal(a.sideBySide, false);
+  assert.ok(roomsGap(a.plan.rooms) >= G.ROOM_GAP - 1e-6);
+  // El orden relativo (izquierda/derecha, arriba/abajo) se conserva
+  const by = (n, pl) => pl.rooms.find((r) => r.name === n);
+  assert.ok(by("Cocina", a.plan).y + by("Cocina", a.plan).h < by("Living", a.plan).y, "el living sigue debajo");
+});

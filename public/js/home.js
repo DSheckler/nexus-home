@@ -1044,9 +1044,11 @@
   // Sus reglas de control no cambian aquí (todavía sin candado; ver docs/plano-vivo.md).
   function floorPlan(plan, devices) {
     const W = plan.width || 100, H = plan.height || 60, G = window.NexusPlanGeom;
-    // Misma distribución que la tablet: habitaciones separadas y, si conviene, filas lado a lado
-    // (solo para mirar; lo guardado no cambia)
-    const A = G && G.arrange ? G.arrange(plan, 1.93) : null;
+    // Misma presentación que la tablet: solo habitaciones con aparatos y separadas por un pasillo
+    // (lo guardado no cambia)
+    const devKeys = new Set(devices.map((d) => d.key));
+    const usedPts = Object.entries(plan.marks || {}).filter(([k]) => devKeys.has(k)).map(([, p]) => p);
+    const A = G && G.arrange ? G.arrange(G.withDevices(plan, usedPts), 1, { rows: false }) : null;
     const P = A ? A.plan : plan, at0 = (p) => (A ? A.point(p) : p);
     const marks = Object.fromEntries(Object.entries(plan.marks || {}).map(([k, p]) => [k, at0(p)]));
     const known = new Set(devices.map((d) => d.key));

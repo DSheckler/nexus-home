@@ -773,22 +773,12 @@
       requestAnimationFrame(place);
     }
 
-    // Ancho/alto del escenario del plano (para decidir la distribución); antes de verlo, el de la
-    // hoja Casa en la tablet
-    let shownAspect = 0;
-    function stageAspect() {
-      const el = stage && stage.isConnected ? stage : null;
-      const r = el && el.getBoundingClientRect();
-      return r && r.width > 50 && r.height > 50 ? r.width / r.height : 1.93;
-    }
-
     function draw() {
       const G = window.NexusPlanGeom;
       const { pos: realPos, tray } = layout(plan);
-      // Para mirar: habitaciones separadas por un pasillo y, si conviene, filas lado a lado (más
-      // grandes). Al ubicar luces se ve el plano real para arrastrar con exactitud. Nada se guarda.
-      shownAspect = stageAspect();
-      const arr = edit ? null : G.arrange(plan, shownAspect);
+      // Para mirar: solo habitaciones con aparatos, separadas por un pasillo y con la forma real de
+      // la casa. Al ubicar luces se ve el plano completo para arrastrar con exactitud. Nada se guarda.
+      const arr = edit ? null : G.arrange(G.withDevices(plan, [...realPos.values()]), 1, { rows: false });
       const dp = arr ? arr.plan : plan;
       const pos = arr ? new Map([...realPos].map(([id, p]) => [id, arr.point(p)])) : realPos;
       const vb = G.viewBox(dp, [...pos.values()]);
@@ -870,15 +860,6 @@
       })() : null;
       stage = h("div", { class: "plan-stage" }, svg);
       if (!edit) sideSummary(stage, vb, pos, dp);
-      // Si el escenario cambia de forma (girar la pantalla, otra hoja), se vuelve a distribuir
-      if (!edit && window.ResizeObserver) {
-        const ro = new ResizeObserver(() => {
-          if (!stage || !stage.isConnected) { ro.disconnect(); return; }
-          const a = stageAspect();
-          if (Math.abs(a - shownAspect) / shownAspect > 0.08 && G.arrange(plan, a).sideBySide !== arr.sideBySide) { ro.disconnect(); draw(); }
-        });
-        ro.observe(stage);
-      }
       trayBox = trayStrip(tray, svg);
       const tools = [hint, plugLock || "", editBtn];
       if (toolbar) { toolbar.replaceChildren(...tools); wrap.replaceChildren(note, stage, trayBox || ""); }

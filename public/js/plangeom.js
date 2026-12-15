@@ -311,7 +311,7 @@
       }
       bB = bbox(rooms, offB);
     }
-    const useB = offB && score(bB) > score(bA) * (o.minGain || 1.12);
+    const useB = o.rows !== false && offB && score(bB) > score(bA) * (o.minGain || 1.12);
     const off = useB ? offB : offA, bx = useB ? bB : bA;
     const gain = useB ? score(bB) / score(bA) : 1;
     const r2 = (v) => Math.round(v * 100) / 100;
@@ -328,6 +328,16 @@
       return { ...p, x: Math.round((p.x + t.dx) * 100) / 100, y: Math.round((p.y + t.dy) * 100) / 100 };
     };
     return { plan: { ...plan, rooms: shown, width: Math.max(plan.width || 0, bx.x1), height: Math.max(plan.height || 0, bx.y1) }, point, moved: true, sideBySide: !!useB, gain };
+  }
+
+  // Para mirar: solo las habitaciones que tienen algún aparato (un recibidor o baño sin nada solo
+  // ocupa espacio). points = posiciones de los aparatos. Si ninguna tiene, se dejan todas. Lo
+  // guardado no cambia; al ubicar luces se ven todas para poder poner una luz en cualquiera.
+  function withDevices(plan, points) {
+    const rooms = (plan && plan.rooms) || [], pts = (points || []).filter((q) => q && Number.isFinite(q.x) && Number.isFinite(q.y));
+    const used = rooms.filter((r) => pts.some((q) => q.x >= r.x - E && q.x <= r.x + r.w + E && q.y >= r.y - E && q.y <= r.y + r.h + E));
+    if (!used.length || used.length === rooms.length) return plan;
+    return { ...plan, rooms: used };
   }
 
   // Resumen al lado del plano: solo si el plano (alto, o en forma de L) deja una franja lateral
@@ -350,5 +360,5 @@
     return d;
   }
 
-  return { LAMP, PAD, NAME, STATE, VIS, BREATH, EDGE, viewBox, viewBoxAttr, textWidth, textBox, splitName, plainName, roomChrome, autoLayout, labelLayout, labelPlan, roomArea, roomObstacles, sidePanel, arrange, ROOM_GAP, minDistance };
+  return { LAMP, PAD, NAME, STATE, VIS, BREATH, EDGE, viewBox, viewBoxAttr, textWidth, textBox, splitName, plainName, roomChrome, autoLayout, labelLayout, labelPlan, roomArea, roomObstacles, sidePanel, arrange, withDevices, ROOM_GAP, minDistance };
 });
