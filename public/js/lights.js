@@ -6,6 +6,7 @@
 (function () {
   "use strict";
 
+  const DS = window.NexusDevState;
   let N = null, seq = 0, scanning = null, pollTimer = null, lastReport = "", lastPower = "", lastPowerAt = 0;
   const pending = new Map();
   const bridge = () => window.NexusAndroid && window.NexusAndroid.lightCommand ? window.NexusAndroid : null;
@@ -106,10 +107,10 @@
       if (found.length) {
         // Las que ya conocíamos y no contestaron esta vez se conservan (sin conexión) hasta la próxima
         const seen = new Set(found.map((b) => b.id));
-        const kept = bulbs.filter((b) => !seen.has(b.id)).map((b) => ({ ...b, off: true }));
+        const kept = bulbs.filter((b) => !seen.has(b.id)).map((b) => DS.markSeen({ ...b }, false));
         // La búsqueda no trae el contador de energía: se conserva el último leído
         const prev = new Map(bulbs.map((b) => [b.id, b]));
-        found.forEach((f) => { const o = prev.get(f.id); if (o && o.energy != null && f.energy == null) f.energy = o.energy; });
+        found.forEach((f) => { const o = prev.get(f.id); if (o && o.energy != null && f.energy == null) f.energy = o.energy; DS.markSeen(f, true); });
         bulbs = found.concat(kept).sort((a, b2) => a.id.localeCompare(b2.id));
         save(); changed();
       }
@@ -163,7 +164,8 @@
     if (c.schedule) return addSchedule(c.schedule);
     if (c.unschedule) return delSchedule(c.unschedule);
     if (!bulbs.length) await scan();
-    const list = targets(c.target, c.kind);
+    // ids: lista ya filtrada (p. ej. «todas» solo en sectores desbloqueados, nunca enchufes)
+    const list = Array.isArray(c.ids) ? bulbs.filter((b) => c.ids.includes(b.id)) : targets(c.target, c.kind);
     const what = c.kind === "plug" ? "el enchufe" : "la luz";
     if (!list.length) throw new Error(c.target && c.target !== "all" ? `No encuentro ${what} «${c.target}»` : c.kind === "plug" ? "Los enchufes se prenden y apagan de a uno" : "No encontré luces en la red");
     const args = {};
@@ -178,7 +180,7 @@
     const before = list.map((b) => b.on);
     if (args.on !== undefined) { list.forEach((b) => { b.on = args.on; }); redraw(); }
     const res = await Promise.allSettled(list.map((b) => setOne(b, args)));
-    list.forEach((b, i) => { if (res[i].status !== "fulfilled") b.on = before[i]; });
+    list.forEach((b, i) => { if (res[i].status !== "fulfilled") b.on = before[i]; DS.markSeen(bulbs.find((x) => x.id === b.id) || b, res[i].status === "fulfilled"); });
     list.forEach((b, i) => {
       if (res[i].status !== "fulfilled") return;
       const cur = bulbs.find((x) => x.id === b.id);
@@ -200,8 +202,9 @@
     await Promise.all(bulbs.map(async (b) => {
       try {
         const s = await status(b);
-        b.on = !!s.output; b.brightness = s.brightness; b.ct = s.ct; b.power = s.apower || 0; if (s.aenergy && s.aenergy.total != null) b.energy = s.aenergy.total; b.off = false;
-      } catch { b.off = true; lost = true; }
+        b.on = !!s.output; b.brightness = s.brightness; b.ct = s.ct; b.power = s.apower || 0; if (s.aenergy && s.aenergy.total != null) b.energy = s.aenergy.total;
+        DS.markSeen(b, true);
+      } catch { DS.markSeen(b, false); if (b.off) lost = true; }
     }));
     // Si alguna no contesta (p. ej. la apagaron en el interruptor) se busca de nuevo, pero como mucho cada 10 min
     if (lost && Date.now() - lastRescan > 10 * 60 * 1000) { lastRescan = Date.now(); await scan().catch(() => {}); }
@@ -216,6 +219,24 @@
   }
   let lastEnergy = 0, lastRescan = 0, lastSched = 0;
 
+  // Reintento de un aparato sin conexión (botón «Reintentar»): consulta solo ese
+  async function retry(id) {
+    const b = bulbs.find((x) => x.id === id);
+    if (!b) return false;
+    if (!bridge()) { changed(); return false; }
+    b.connectivity = "checking"; redraw();
+    let ok = false;
+    try {
+      const s = await status(b);
+      b.on = !!s.output; b.brightness = s.brightness; b.ct = s.ct; b.power = s.apower || 0;
+      ok = true;
+    } catch { /* sigue sin contestar */ }
+    b.fails = ok ? 0 : Math.max(b.fails || 0, DS.FAILS_TO_OFFLINE - 1);
+    DS.markSeen(b, ok);
+    save(); changed();
+    return ok;
+  }
+
   async function rename(b, name) {
     await cmd(b.ip, "name", name);
     b.name = name.trim();
@@ -225,9 +246,9 @@
   // Avisa al servidor (para los celulares y la voz) solo si algo cambió
   function report(extra) {
     if (!N || !bridge()) return;
-    const list = bulbs.map((b) => ({ id: b.id, kind: b.kind || "light", name: b.name || "", room: roomOf(b), on: !!b.on, brightness: b.brightness || 0, ct: b.ct || 0, power: Math.round(b.power || 0), off: !!b.off }));
+    const list = bulbs.map((b) => ({ id: b.id, kind: b.kind || "light", name: b.name || "", room: roomOf(b), on: !!b.on, brightness: b.brightness || 0, ct: b.ct || 0, power: Math.round(b.power || 0), off: DS.connectivityOf(b) === "offline", connectivity: DS.connectivityOf(b), lastSeenAt: b.lastSeenAt || 0 }));
     // El consumo cambia a cada rato: si solo cambió eso, se avisa como mucho cada 30 s
-    const key = JSON.stringify(list.map((x) => ({ ...x, power: 0 })));
+    const key = JSON.stringify(list.map((x) => ({ ...x, power: 0, lastSeenAt: 0 })));
     const pw = list.map((x) => x.power).join(",");
     if (!extra && key === lastReport && (pw === lastPower || Date.now() - lastPowerAt < 30000)) return;
     lastReport = key; lastPower = pw; lastPowerAt = Date.now();
@@ -462,8 +483,9 @@
         if (!openGs.length) return say("Desbloquea primero las habitaciones que quieras cambiar.");
         const el = e.currentTarget; el.disabled = true;
         try {
-          if (openGs.length === gs.length) await apply({ target: "all", on: v });
-          else { openGs.forEach((x) => touchLock(groupKey(x.name))); await Promise.all(openGs.map((g) => g.name === "Sin nombre" ? Promise.all(g.bulbs.map((b) => apply({ target: b.id, on: v }))) : apply({ target: g.name, on: v }))); }
+          openGs.forEach((x) => touchLock(groupKey(x.name)));
+          const ids = DS.bulkTargets(bulbs, keyOf, isLocked).map((b) => b.id);
+          if (ids.length) await apply({ ids, on: v });
           status.textContent = "";
         } catch (err) { status.textContent = err.message; }
         el.disabled = false;
@@ -495,7 +517,7 @@
               zoneLock(k, g.name),
               h("span", { class: "ic", html: N.ICON.bulb }),
               h("div", { class: "light-name" }, h("b", {}, g.name),
-                h("small", {}, (n === 1 ? (on ? `Encendida · ${ref.brightness} %` : (g.bulbs[0].off ? "Sin conexión" : "Apagada")) : `${on} de ${n} encendidas`)
+                h("small", {}, (n === 1 ? (on ? `Encendida · ${ref.brightness} %` : DS.view(g.bulbs[0]).text) : `${on} de ${n} encendidas` + (g.bulbs.some((b) => b.off) ? ` · ${g.bulbs.filter((b) => b.off).length} sin conexión` : ""))
                   + (energy && energy.bulbs ? ` · ${fmt(g.bulbs.reduce((t, b) => t + ((energy.bulbs[b.id] || {}).kr || 0), 0), 2)} kr este mes` : ""))),
               h("button", { class: "btn light-toggle" + (on ? " primary" : ""), type: "button",
                 onclick: () => send({ on: !on }).then(() => { status.textContent = ""; }).catch((e) => { status.textContent = e.message; }) }, on ? "Apagar" : "Prender")),
@@ -516,7 +538,7 @@
             h("div", { class: "light-head" },
               h("span", { class: "ic", html: N.ICON.plug }),
               h("div", { class: "light-name" }, h("b", {}, b.name || "Enchufe sin nombre"),
-                h("small", {}, (b.off ? "Sin conexión" : on ? `Encendido · ${fmt(b.power, 0)} W` : "Apagado") + kr)),
+                h("small", {}, (on ? `Encendido · ${fmt(b.power, 0)} W` : DS.view(b).text) + kr)),
               h("button", { class: "btn light-toggle" + (on ? " primary" : ""), type: "button", disabled: b.off,
                 onclick: act({ target: b.id, on: !on }) }, on ? "Apagar" : "Prender")));
         }),
@@ -586,7 +608,7 @@
   // ---------- candados: evitan cambios sin querer al revisar o deslizar ----------
   // Uno por habitación y otro para los enchufes. Todo parte bloqueado; cada candado se
   // vuelve a cerrar solo tras 30 s sin tocar nada en esa zona.
-  const PLUGS = "enchufes";
+  const PLUGS = DS.PLUGS;
   // Un color por lugar (el mismo en el plano, su candado y el celular); los enchufes tienen el suyo
   const ZONE_COLORS = { "salon": "#7f8a96", "cocina": "#d9822b", "dormitorio 1": "#4f86e0", "dormitorio 2": "#8e62d0", "recibidor": "#3fa88c", "bano": "#2fa3c7" };
   const SPARE = ["#c75b7a", "#8a9a3b", "#b8873a", "#4fa7a0", "#a06bb5"];
@@ -597,9 +619,9 @@
     let hsh = 0; for (const ch of f) hsh = (hsh * 31 + ch.charCodeAt(0)) >>> 0;
     return SPARE[hsh % SPARE.length];
   }
-  const groupKey = (name) => "room:" + fold(name || "Sin nombre");
+  const groupKey = DS.roomKey;
   const keyOf = (b) => isPlug(b) ? PLUGS : groupKey(roomOf(b) || (b.name || "").trim() || "Sin nombre");
-  const unlocked = new Map(); // zona → temporizador
+  const locks = DS.SectorLocks({ ttl: 30000 });
   const lockWatch = [];
   // Avisa a un elemento cuando cambia un candado; se olvida cuando ya no está en pantalla
   function watchLock(el, fn) {
@@ -609,17 +631,14 @@
     fn();
   }
   function fireLocks() { for (let i = lockWatch.length - 1; i >= 0; i--) { const w = lockWatch[i]; if (w.gone()) lockWatch.splice(i, 1); else w.fn(); } }
-  const isLocked = (k) => !unlocked.has(k);
-  const arm = (k) => { clearTimeout(unlocked.get(k)); unlocked.set(k, setTimeout(() => setLock(k, true), 30000)); };
-  function setLock(k, shut) {
-    if (shut) { clearTimeout(unlocked.get(k)); unlocked.delete(k); } else arm(k);
-    fireLocks();
-  }
-  const touchLock = (k) => { if (unlocked.has(k)) arm(k); };
+  locks.subscribe(fireLocks);
+  const isLocked = (k) => locks.isLocked(k);
+  const setLock = (k, shut) => { if (shut) locks.lock(k); else locks.unlock(k); };
+  const touchLock = (k) => locks.touch(k);
   const zones = () => [...groups().map((g) => groupKey(g.name)), ...(plugsOnly().length ? [PLUGS] : [])];
   const anyLocked = () => zones().some(isLocked);
-  function lockAll() { for (const t of unlocked.values()) clearTimeout(t); unlocked.clear(); fireLocks(); }
-  function unlockAll() { for (const k of zones()) arm(k); fireLocks(); }
+  const lockAll = () => locks.lockAll();
+  const unlockAll = () => locks.unlockAll(zones());
   // Candado de una zona (botón redondo con el ícono)
   function zoneLock(k, name, withName) {
     const shut = isLocked(k);
@@ -713,51 +732,147 @@
     return { pos, W, H, trayH };
   }
 
+  // Candado dibujado dentro del plano (mismo trazo que el ícono de la app, en 24×24)
+  function lockGlyph(shut) {
+    const g = sv("svg", { x: -1.7, y: -1.75, width: 3.4, height: 3.4, viewBox: "0 0 24 24", class: "lock-glyph", "aria-hidden": "true" });
+    g.append(sv("rect", { x: 5.5, y: 10.5, width: 13, height: 10, rx: 2 }),
+      sv("path", { d: shut ? "M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" : "M8.5 10.5V8a3.5 3.5 0 0 1 6.8-1.2" }));
+    return g;
+  }
+  const HOLD_MS = 600;
+
   // Vista del plano con las luces. onSave(plan) guarda las posiciones.
+  // Sin fila de candados: cada habitación lleva el suyo. Mantener presionado (~0,6 s) la habitación,
+  // su candado o una luz desbloquea solo ese sector 30 s; usarlo renueva el plazo.
   function planView(plan, onSave) {
     const h = N.h;
     savePlan(plan);
-    let edit = false;
+    let edit = false, holding = false, tempHint = 0;
     const wrap = h("div", { class: "plan-wrap" });
-    const hint = h("p", { class: "sheet-sub plan-hint" });
+    const hint = h("p", { class: "sheet-sub plan-hint", "aria-live": "polite" });
+    const note = h("div", { class: "plan-note", role: "status", "aria-live": "polite", hidden: true });
     const editBtn = h("button", { class: "btn ghost", type: "button" });
-    editBtn.addEventListener("click", () => { edit = !edit; draw(); });
+    editBtn.addEventListener("click", () => { edit = !edit; note.hidden = true; draw(); });
+    const say = (msg) => { hint.textContent = msg; tempHint = Date.now() + 5000; };
+    const sectorName = (k) => k === PLUGS ? "Los enchufes" : ((plan.rooms || []).find((r) => groupKey(r.name) === k) || {}).name || "Ese sector";
+    const unlockSector = (k) => {
+      locks.unlock(k);
+      if (navigator.vibrate) { try { navigator.vibrate(15); } catch { /* */ } }
+      say(`${sectorName(k)}: desbloqueado 30 s. Toca una luz para prenderla o apagarla.`);
+    };
+    const lockedMsg = (k) => `${sectorName(k)} ${k === PLUGS ? "están bloqueados" : "está bloqueado"}. ${k === PLUGS ? "Mantén presionado un enchufe" : "Mantén presionada la habitación, su candado o una luz"} para desbloquear.`;
+    const progress = (el) => (on) => { holding = on; el.classList.toggle("holding", on); };
+
+    // Aviso de aparato sin conexión, con reintento
+    function showOffline(b) {
+      const name = b.name || (isPlug(b) ? "El enchufe" : "La luz");
+      const msg = h("span", {}, DS.offlineMessage(name));
+      const again = h("button", { class: "btn", type: "button" }, "Reintentar");
+      const close = h("button", { class: "btn ghost", type: "button", "aria-label": "Cerrar aviso" }, "Cerrar");
+      again.addEventListener("click", async () => {
+        again.disabled = true; again.textContent = "Comprobando…";
+        const ok = await retry(b.id).catch(() => false);
+        again.disabled = false; again.textContent = "Reintentar";
+        msg.textContent = ok ? `${name} volvió a responder.` : `${name} sigue sin responder. Revisa el interruptor de pared o el Wi-Fi.`;
+        if (ok) setTimeout(() => { note.hidden = true; }, 2500);
+      });
+      close.addEventListener("click", () => { note.hidden = true; });
+      note.replaceChildren(h("span", { class: "plan-note-dot", "aria-hidden": "true" }), msg, again, close);
+      note.hidden = false;
+      again.focus({ preventScroll: true });
+    }
+
+    function paintHint() {
+      if (Date.now() < tempHint) return;
+      const open = locks.openKeys().map(sectorName);
+      hint.textContent = !bulbs.length ? "Todavía no hay luces. Se buscan solas en la red." :
+        edit ? "Arrastra cada luz a su lugar; tócala para que parpadee. Si no tiene nombre, toma el de la habitación." :
+          open.length ? `Desbloqueado: ${open.join(", ")}. Se bloquea solo tras 30 s sin usarlo.` :
+            "Mantén presionada una habitación, su candado o una luz para desbloquear ese sector 30 s.";
+    }
 
     function draw() {
       const { pos, W, H, trayH } = layout(plan);
-      const svg = sv("svg", { viewBox: `0 0 ${W} ${H + trayH}`, class: "plan" + (edit ? " editing" : ""), role: "img", "aria-label": "Plano de la casa con las luces" });
+      const svg = sv("svg", { viewBox: `0 0 ${W} ${H + trayH}`, class: "plan" + (edit ? " editing" : ""), role: "group", "aria-label": "Plano de la casa con las luces" });
       // Al ubicar luces el dedo arrastra la luz, no desplaza la hoja (si no, Android cancela el arrastre)
       svg.addEventListener("touchstart", (e) => { if (edit && e.target.closest && e.target.closest(".lamp")) e.preventDefault(); }, { passive: false });
       svg.addEventListener("touchmove", (e) => { if (edit) e.preventDefault(); }, { passive: false });
       for (const r of plan.rooms || []) {
-        const col = zoneColor(r.name);
-        svg.append(sv("rect", { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.8, class: "room", style: `fill:${col}22;stroke:${col}` }));
-        svg.append(sv("text", { x: r.x + 1.6, y: r.y + 3.4, class: "room-name", style: `fill:${col}` }, r.name));
+        const col = zoneColor(r.name), k = groupKey(r.name), shut = isLocked(k);
+        const rg = sv("g", { class: "room-g " + (shut ? "locked" : "open"), style: "--zc:" + col });
+        rg.append(sv("rect", { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.8, class: "room", style: `fill:${col}${shut ? "1a" : "33"};stroke:${col}` }),
+          sv("text", { x: r.x + 1.6, y: r.y + 3.4, class: "room-name", style: `fill:${col}` }, r.name));
+        const hasLights = lightsOnly().some((b) => roomOf(b) === r.name);
+        if (!edit && hasLights) {
+          // Candado dentro de la habitación, arriba a la derecha
+          const lk = sv("g", { class: "room-lock", transform: `translate(${r.x + r.w - 3.4} ${r.y + 3.4})`, role: "button", tabindex: "0",
+            "aria-label": `${r.name}: ${shut ? "bloqueado. Mantén presionado o pulsa L para desbloquear 30 segundos" : "desbloqueado. Toca para bloquear"}` });
+          lk.append(sv("circle", { r: 3.6, class: "hit" }), sv("circle", { r: 2.5, class: "lock-bg" }), sv("circle", { r: 2.5, class: "hold-ring", pathLength: 100 }), lockGlyph(shut));
+          DS.pressable(lk, { ms: HOLD_MS, enabled: () => !edit, onProgress: progress(lk), onHold: () => unlockSector(k),
+            onTap: (e) => { if (!isLocked(k)) { locks.lock(k); say(`${r.name}: bloqueado.`); } else if (e.type === "keydown") unlockSector(k); else say(lockedMsg(k)); } });
+          // La habitación entera también se puede mantener presionada
+          DS.pressable(rg, { ms: HOLD_MS, enabled: () => !edit, onProgress: progress(lk), onHold: () => unlockSector(k),
+            onTap: () => { if (isLocked(k)) say(lockedMsg(k)); else { locks.touch(k); say(`${r.name}: desbloqueado. Toca una luz.`); } } });
+          rg.append(lk);
+        }
+        svg.append(rg);
       }
       if (trayH) svg.append(sv("text", { x: 2, y: H + 3.6, class: "room-name" }, edit ? "Sin ubicar: arrástralas a su lugar" : "Sin ubicar"));
       bulbs.forEach((b, i) => {
         const p = pos.get(b.id);
         if (!p) return;
         const room = p.tray ? null : roomAt(plan, p.x, p.y);
-        // Nombre solo si no es el de la habitación (o el número al ubicarlas)
+        const v = DS.view(b);
         // Solo lo que distingue a la ampolleta dentro de su habitación («2» en «Cocina 2»)
         const label = edit ? String(i + 1) : !b.name ? String(i + 1) : room && fold(b.name).startsWith(fold(room.name)) ? b.name.slice(room.name.length).trim() : b.name;
-        const g = sv("g", { class: "lamp" + (isPlug(b) ? " plug" : "") + (b.on && !b.off ? " on" : "") + (b.off ? " off" : ""), transform: `translate(${p.x} ${p.y})`, role: "button", tabindex: "0", "aria-label": (b.name || "Ampolleta " + (i + 1)) + (b.on ? ", prendida" : ", apagada"),
+        const k = keyOf(b), shut = isLocked(k);
+        const g = sv("g", { class: "lamp " + v.cls + (isPlug(b) ? " plug" : "") + (v.isOn && v.canControl ? " on" : "") + (v.connectivity === "offline" ? " off" : "") + (shut ? " locked" : ""),
+          transform: `translate(${p.x} ${p.y})`, role: "button", tabindex: "0",
+          "aria-label": `${b.name || "Ampolleta " + (i + 1)}, ${v.text}${shut && !edit ? ", bloqueado" : ""}`,
           style: "--zc:" + (isPlug(b) ? PLUG_COLOR : zoneColor(room ? room.name : roomOf(b))) });
         // Zona de toque más grande que el dibujo, para que sea fácil acertarle con el dedo
-        g.append(sv("circle", { r: 5.5, class: "hit" }), sv("circle", { r: 4.2, class: "halo" }), sv("circle", { r: 2.2, class: "dot" }));
+        g.append(sv("circle", { r: 5.5, class: "hit" }), sv("circle", { r: 4.2, class: "halo" }), sv("circle", { r: 4.8, class: "hold-ring", pathLength: 100 }));
+        if (v.connectivity === "offline") g.append(sv("circle", { r: 3.3, class: "off-ring" }));
+        g.append(sv("circle", { r: 2.2, class: "dot" }));
+        // Insignia de conexión: verde si contesta, roja con «!» si no, gris mientras se comprueba
+        if (!edit && v.connectivity !== "unknown") {
+          const badge = sv("g", { class: "conn-badge", transform: "translate(2.3 -2.3)", "aria-hidden": "true" });
+          badge.append(sv("circle", { r: 1.15 }));
+          if (v.connectivity === "offline") badge.append(sv("text", { y: 0.62, class: "conn-mark" }, "!"));
+          g.append(badge);
+        }
         if (label) g.append(sv("text", { y: 6.4, class: "lamp-name" }, label));
+        if (!edit && (v.connectivity === "offline" || v.connectivity === "checking")) g.append(sv("text", { y: 8.6, class: "lamp-state" }, v.text));
         attach(g, svg, b, p, H);
+        DS.pressable(g, { ms: HOLD_MS, enabled: () => !edit, onProgress: progress(g), onHold: () => unlockSector(k),
+          onTap: () => tapLamp(b) });
         svg.append(g);
       });
       editBtn.textContent = edit ? "Listo" : "Ubicar luces";
-      hint.textContent = !bulbs.length ? "Todavía no hay luces. Se buscan solas en la red." :
-        edit ? "Arrastra cada luz a su lugar; tócala para que parpadee. Si no tiene nombre, toma el de la habitación." :
-          anyLocked() ? "Abre el candado de una habitación para prender o apagar sus luces desde el plano." : "Toca una luz para prenderla o apagarla.";
-      const locks = edit ? null : h("div", { class: "plan-locks" },
-        ...groups().map((g) => zoneLock(groupKey(g.name), g.name, true)),
-        ...(plugsOnly().length ? [zoneLock(PLUGS, "Enchufes", true)] : []));
-      wrap.replaceChildren(h("div", { class: "plan-top" }, hint, editBtn), locks || "", svg);
+      paintHint();
+      // Los enchufes no son una habitación: su candado va junto a las herramientas del plano
+      const plugLock = !edit && plugsOnly().length ? (() => {
+        const shut = isLocked(PLUGS);
+        const btn = h("button", { class: "btn lock-btn zone named plug-lock" + (shut ? "" : " open"), type: "button", style: "--zc:" + PLUG_COLOR,
+          "aria-label": shut ? "Enchufes bloqueados. Mantén presionado o pulsa L para desbloquear 30 segundos" : "Enchufes desbloqueados. Toca para bloquear",
+          html: N.ICON[shut ? "lock" : "unlock"] });
+        btn.append(h("span", {}, "Enchufes"));
+        DS.pressable(btn, { ms: HOLD_MS, onProgress: progress(btn), onHold: () => unlockSector(PLUGS),
+          onTap: (e) => { if (!isLocked(PLUGS)) { locks.lock(PLUGS); say("Enchufes: bloqueados."); } else if (e.type === "keydown") unlockSector(PLUGS); else say(lockedMsg(PLUGS)); } });
+        return btn;
+      })() : null;
+      wrap.replaceChildren(h("div", { class: "plan-top" }, hint, plugLock || "", editBtn), note, svg);
+    }
+
+    function tapLamp(b) {
+      if (edit) return;
+      const v = DS.view(b);
+      if (v.connectivity === "offline") return showOffline(b);
+      const k = keyOf(b);
+      if (isLocked(k)) return say(lockedMsg(k));
+      locks.touch(k);
+      b.on = !b.on; draw();
+      apply({ target: b.id, on: b.on }).catch((err) => { say(err.message); });
     }
 
     function attach(g, svg, b, p, H) {
@@ -792,21 +907,15 @@
         } catch (err) { N.toast(err.message); }
         draw();
       });
-      g.addEventListener("click", () => {
-        if (edit) return;
-        const k = keyOf(b);
-        if (isLocked(k)) { N.toast(`${isPlug(b) ? "Los enchufes están bloqueados" : (roomOf(b) || b.name || "Esa luz") + " está bloqueado"}: toca su candado primero`); return; }
-        touchLock(k);
-        if (b.off) return N.toast("Esa luz no responde");
-        b.on = !b.on; draw();
-        apply({ target: b.id, on: b.on }).catch((err) => { N.toast(err.message); });
-      });
     }
 
-    listeners.push(() => { if (!wrap.isConnected) return false; if (!edit) draw(); });
+    // No se redibuja mientras el dedo mantiene presionado (se perdería el progreso)
+    listeners.push(() => { if (!wrap.isConnected) return false; if (!edit && !holding) draw(); });
     lockAll();
     draw();
-    watchLock(wrap, () => { if (!edit) draw(); });
+    watchLock(wrap, () => { if (!edit && !holding) draw(); });
+    // Con el plano abierto el estado se consulta cada 5 s: una luz que vuelve a la red pasa sola a verde
+    const live = setInterval(() => { if (!wrap.isConnected) return clearInterval(live); if (!document.hidden) poll().catch(() => {}); }, 5000);
     return wrap;
   }
 
@@ -821,5 +930,5 @@
   }
   function loadPlan() { N.api("/api/floorplan").then((r) => { if (r && r.plan) { savePlan(r.plan); changed(); } }).catch(() => {}); }
 
-  window.NexusLights = { init, planView, renumber, roomOf, done, scan, apply, poll, open, fromVoice, fromPhone, groups, onCount, watts, loadSchedules, schedules: () => schedList.slice(), plugs: plugsOnly, list: () => bulbs.slice(), available: () => !!bridge() };
+  window.NexusLights = { init, planView, retry, renumber, roomOf, done, scan, apply, poll, open, fromVoice, fromPhone, groups, onCount, watts, loadSchedules, schedules: () => schedList.slice(), plugs: plugsOnly, list: () => bulbs.slice(), available: () => !!bridge() };
 })();

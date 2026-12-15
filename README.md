@@ -73,6 +73,9 @@ Runs entirely on Cloudflare's free tier. Built for Sweden (SMHI warnings, SE1–
   día (30 días), con filtro luces/enchufes, detalle al tocar una barra y lista por equipo; el servidor guarda ~2 meses.
   **Consumo en vivo**: suma de watts de luces y enchufes (cada 5 s con la hoja abierta). **Equipos de la casa** (Luz →
   Equipos): watts × horas o kWh al año de lo siempre encendido; con eso y lo medido por los Shelly se estima el mes.
+  **Plano vivo** (tablet): cada habitación lleva su candado; mantener presionado ~0,6 s la habitación, su candado o
+  una luz desbloquea solo ese sector 30 s (teclado: tecla «L»). Cada luz muestra si contesta (verde) o «Sin conexión»
+  (rojo), con aviso y «Reintentar»; vuelve a verde sola. Diseño y tandas en `docs/plano-vivo.md`.
   **Candados**: cada habitación y los enchufes tienen su propio candado (tablet, plano y celular), para no prender,
   apagar ni mover el brillo sin querer al deslizar. Todo parte bloqueado; «Desbloquear todo» los abre juntos y cada uno
   se vuelve a bloquear solo tras 30 s sin tocar nada. «Prender/Apagar todas» actúa solo en las habitaciones abiertas. Brillo y tono muestran su %
@@ -217,6 +220,7 @@ servidor como secretos `SHELLY_AUTH_KEY` y `SHELLY_SERVER`. Después registra lo
 
 ## Uso diario
 
+- **Revisar y probar:** `npm run check` (sintaxis) y `npm test` (tests con datos simulados, sin red).
 - **Publicar un cambio:** sube `VERSION` en `src/index.js` y ejecuta `npx wrangler deploy`. La tablet se
   recarga sola.
 - **Probar en el PC:** copia `.dev.vars.example` como `.dev.vars`, ejecuta `npm run dev` y abre

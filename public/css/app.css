@@ -1074,3 +1074,40 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 .light-slider.idle { opacity: .45; }
 .light-idle { display: block; margin-top: .8rem; font-size: 1.4rem; color: var(--muted); }
 .light-row[data-lock] { border-left: .6rem solid var(--zc); }
+/* Plano vivo: candado en cada habitación, mantener presionado y estado de conexión */
+.plan .room-g { cursor: pointer; }
+.plan .room-g .room { transition: fill .2s var(--ease), stroke-width .2s var(--ease); }
+.plan .room-g.open .room { stroke-width: .8; }
+.plan .room-lock { cursor: pointer; outline: none; }
+.plan .room-lock .hit { fill: transparent; pointer-events: all; }
+.plan .room-lock .lock-bg { fill: var(--panel-solid); stroke: var(--zc); stroke-width: .35; }
+.plan .room-g.open .room-lock .lock-bg { fill: var(--zc); }
+.plan .lock-glyph { fill: none; stroke: var(--zc); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.plan .room-g.open .lock-glyph { stroke: #fff; }
+.plan .hold-ring { fill: none; stroke: var(--zc, var(--sun)); stroke-width: .55; stroke-dasharray: 100; stroke-dashoffset: 100; opacity: 0; pointer-events: none; transform: rotate(-90deg); }
+.plan .holding .hold-ring { opacity: 1; stroke-dashoffset: 0; transition: stroke-dashoffset .6s linear; }
+.plan .room-lock:focus-visible .lock-bg, .plan .lamp:focus-visible .halo { stroke: var(--text); stroke-width: .5; }
+.plan .lamp { outline: none; }
+.plan .lamp.locked:not(.on) .dot { opacity: .85; }
+/* Conexión: verde si contesta; rojo + texto si no (nunca solo opacidad) */
+.plan .lamp.off { opacity: 1; }
+.plan .conn-badge circle { fill: #2fb36b; stroke: var(--panel-solid); stroke-width: .35; }
+.plan .lamp.conn-checking .conn-badge circle { fill: var(--muted); }
+.plan .lamp.conn-offline .conn-badge circle { fill: #e5484d; }
+.plan .conn-mark { fill: #fff; font-size: 1.7px; font-weight: 700; text-anchor: middle; font-family: "Figtree", sans-serif; pointer-events: none; }
+.plan .off-ring { fill: none; stroke: #e5484d; stroke-width: .5; }
+.plan .lamp.conn-offline .dot { fill: var(--panel-solid); stroke: #e5484d; stroke-dasharray: .8 .5; }
+.plan .lamp.conn-checking .dot { stroke-dasharray: .6 .6; }
+.plan .lamp-state { font-size: 1.5px; text-anchor: middle; font-family: "Figtree", sans-serif; fill: var(--muted); }
+.plan .lamp.conn-offline .lamp-state { fill: #e5484d; font-weight: 600; }
+.plan-note { display: flex; align-items: center; flex-wrap: wrap; gap: 1.2rem; margin: 1rem 0 0; padding: 1.2rem 1.6rem; border-radius: var(--r-md); border: .2rem solid rgba(229, 72, 77, .55); background: rgba(229, 72, 77, .10); font-size: 1.7rem; }
+.plan-note[hidden] { display: none; }
+.plan-note > span:nth-child(2) { flex: 1 1 24rem; }
+.plan-note-dot { width: 1.4rem; height: 1.4rem; border-radius: 50%; background: #e5484d; flex: none; }
+.plan-note .btn { min-height: 5rem; }
+.plan-top .plug-lock { flex: none; }
+.plug-lock.holding { box-shadow: 0 0 0 .3rem var(--zc); }
+@media (prefers-reduced-motion: reduce) {
+  .plan .holding .hold-ring { transition: none; stroke-dashoffset: 40; }
+  .plan .room-g .room { transition: none; }
+}

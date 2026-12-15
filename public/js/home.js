@@ -1045,10 +1045,15 @@
     for (const [key, pos] of Object.entries(plan.marks || {})) {
       const d = byKey.get(key);
       if (!d) continue;
-      const g = svgEl("g", { class: "lamp" + (d.on ? " on" : "") + (d.online === false ? " off" : ""), transform: `translate(${pos.x} ${pos.y})`, role: "button", tabindex: "0", "aria-label": d.name });
-      g.append(svgEl("circle", { r: 4.2, class: "halo" }), svgEl("circle", { r: 2.2, class: "dot" }), svgEl("text", { y: 6.6, class: "lamp-name" }, d.name));
+      // Mismo estado visual que el plano de la tablet (devstate.js)
+      const DS = window.NexusDevState, v = DS ? DS.view(d) : { cls: "", text: "", connectivity: d.online === false ? "offline" : "online", isOn: !!d.on };
+      const g = svgEl("g", { class: "lamp " + v.cls + (v.isOn ? " on" : "") + (v.connectivity === "offline" ? " off" : ""), transform: `translate(${pos.x} ${pos.y})`, role: "button", tabindex: "0", "aria-label": d.name + (v.text ? ", " + v.text : "") });
+      g.append(svgEl("circle", { r: 4.2, class: "halo" }));
+      if (v.connectivity === "offline") g.append(svgEl("circle", { r: 3.3, class: "off-ring" }));
+      g.append(svgEl("circle", { r: 2.2, class: "dot" }), svgEl("text", { y: 6.6, class: "lamp-name" }, d.name));
+      if (v.connectivity === "offline") g.append(svgEl("text", { y: 8.8, class: "lamp-state" }, "Sin conexión"));
       g.addEventListener("click", async () => {
-        if (d.online === false) return N.toast(d.name + " está desconectado");
+        if (v.connectivity === "offline") return N.toast(DS ? DS.offlineMessage(d.name) : d.name + " no responde");
         const on = !d.on;
         g.classList.toggle("on", on);
         if (await toggleDevice(d, on)) d.on = on; else g.classList.toggle("on", !on);
