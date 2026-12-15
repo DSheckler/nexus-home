@@ -42,19 +42,24 @@
   // Nombre puesto por NEXUS (vacío o de una habitación): se puede renumerar; uno propio («Lámpara de pie») no se toca
   const isAuto = (name) => !name || ((plan && plan.rooms) || []).some((r) => fold(r.name) === fold(name) || fold(r.name) === fold(baseName(name)));
   // Numera las ampolletas de cada habitación según su posición (de arriba abajo, de izquierda a derecha)
-  async function renumber(rooms) {
+  // also: ids que cuentan como nombre automático aunque ya no lo parezcan (al renombrar una habitación,
+  // «Cocina 1» pasa a llamarse como la habitación nueva)
+  async function renumber(rooms, also) {
     if (!plan) return;
     const list = rooms || (plan.rooms || []).map((r) => r.name);
+    let failed = null;
     for (const room of new Set(list.filter(Boolean))) {
-      const mine = lightsOnly().filter((b) => roomOf(b) === room && isAuto(b.name));
+      const mine = lightsOnly().filter((b) => roomOf(b) === room && (isAuto(b.name) || (also && also.has(b.id))));
       const at = (b) => (plan.marks || {})[b.id] || { x: 999, y: 999 };
       mine.sort((a, b) => at(a).y - at(b).y || at(a).x - at(b).x);
       const letters = /\d$/.test(room);
       for (let i = 0; i < mine.length; i++) {
         const want = mine.length === 1 ? room : room + " " + (letters ? String.fromCharCode(65 + i) : i + 1);
-        if (mine[i].name !== want) await rename(mine[i], want);
+        // Una luz sin conexión no se puede renombrar: se sigue con las demás y se avisa al final
+        if (mine[i].name !== want) { try { await rename(mine[i], want); } catch (e) { failed = failed || e; } }
       }
     }
+    if (failed) throw failed;
   }
 
   // Respuesta de la app: done(id, ok, texto)
@@ -625,7 +630,7 @@
 
   // ---------- luces en el plano de la casa ----------
   // Cada ampolleta va donde se dejó a mano (plan.marks[id]); si no, dentro de la habitación con su
-  // mismo nombre; y si no, en la fila «Sin ubicar» bajo el plano.
+  // mismo nombre; y si no, en la franja «Sin ubicar» bajo el plano (plangeom.js hace los cálculos).
   const SVGNS = "http://www.w3.org/2000/svg";
   function sv(tag, attrs, text) {
     const e = document.createElementNS(SVGNS, tag);
@@ -634,22 +639,22 @@
     return e;
   }
 
+  // Posiciones de presentación: la marca manual manda (nunca se mueve); sin marca, dentro de la
+  // habitación con su mismo nombre, en una grilla; si no, a «Sin ubicar» (franja bajo el plano,
+  // fuera del dibujo: no lo achica). Solo el nombre exacto (como antes): así una luz devuelta a
+  // «Sin ubicar» se queda ahí.
   function layout(plan) {
-    const W = plan.width || 100, H = plan.height || 60, marks = plan.marks || {};
+    const G = window.NexusPlanGeom, marks = plan.marks || {}, rooms = plan.rooms || [];
     const pos = new Map(), byRoom = new Map(), tray = [];
+    const roomFor = (b) => rooms.find((x) => b.name && fold(x.name) === fold(b.name));
     for (const b of bulbs) {
-      if (marks[b.id]) { pos.set(b.id, { x: marks[b.id].x, y: marks[b.id].y }); continue; }
-      const r = (plan.rooms || []).find((x) => b.name && fold(x.name) === fold(b.name));
+      const m = marks[b.id];
+      if (m && Number.isFinite(Number(m.x)) && Number.isFinite(Number(m.y))) { pos.set(b.id, { x: Number(m.x), y: Number(m.y), manual: true }); continue; }
+      const r = roomFor(b);
       if (r) { if (!byRoom.has(r)) byRoom.set(r, []); byRoom.get(r).push(b); } else tray.push(b);
     }
-    for (const [r, bs] of byRoom) {
-      const cols = Math.ceil(Math.sqrt(bs.length)), rows = Math.ceil(bs.length / cols);
-      bs.forEach((b, i) => pos.set(b.id, { x: r.x + r.w * ((i % cols) + 0.5) / cols, y: r.y + 5 + (r.h - 6) * (Math.floor(i / cols) + 0.5) / rows }));
-    }
-    const perRow = Math.max(1, Math.floor((W - 4) / 10));
-    tray.forEach((b, i) => pos.set(b.id, { x: 7 + (i % perRow) * 10, y: H + 9 + Math.floor(i / perRow) * 11, tray: true }));
-    const trayH = tray.length ? 6 + Math.ceil(tray.length / perRow) * 11 : 0;
-    return { pos, W, H, trayH };
+    for (const [r, bs] of byRoom) G.autoLayout(r, bs.length, G.roomChrome(r)).forEach((p, i) => pos.set(bs[i].id, p));
+    return { pos, tray };
   }
 
   // Candado dibujado dentro del plano (mismo trazo que el ícono de la app, en 24×24)
@@ -664,15 +669,28 @@
   // Vista del plano con las luces. onSave(plan) guarda las posiciones.
   // Sin fila de candados: cada habitación lleva el suyo. Mantener presionado (~0,6 s) la habitación,
   // su candado o una luz desbloquea solo ese sector 30 s; usarlo renueva el plazo.
-  function planView(plan, onSave) {
-    const h = N.h;
+  // opts.toolbar: dónde poner el aviso y los botones del plano (en Casa, el encabezado de la hoja,
+  // para que no le quiten alto al dibujo). Sin eso van arriba del plano, como antes.
+  function planView(plan, onSave, opts) {
+    const h = N.h, toolbar = opts && opts.toolbar;
     savePlan(plan);
-    let edit = false, holding = false, tempHint = 0;
+    let edit = false, holding = false, tempHint = 0, stage = null, trayBox = null;
+    // Ancho/alto del espacio del plano a la derecha del resumen (se mide al dibujar; de entrada, el
+    // de la hoja Casa en la tablet)
+    let gridAspect = 1.48;
     const wrap = h("div", { class: "plan-wrap" });
     const hint = h("p", { class: "sheet-sub plan-hint", "aria-live": "polite" });
     const note = h("div", { class: "plan-note", role: "status", "aria-live": "polite", hidden: true });
     const editBtn = h("button", { class: "btn ghost", type: "button" });
-    editBtn.addEventListener("click", () => { edit = !edit; note.hidden = true; draw(); });
+    // Al entrar a «Ubicar luces» se congelan las baldosas visibles (las habitaciones con aparatos):
+    // si se mueve el último aparato de una, su baldosa no desaparece mientras se sigue ubicando.
+    // Al salir, una habitación que quedó sin aparatos deja de mostrarse.
+    let editRooms = null, curGrid = null;
+    editBtn.addEventListener("click", () => {
+      edit = !edit; note.hidden = true; namesOpen = false;
+      editRooms = edit ? new Set(window.NexusPlanGeom.withDevices(plan, [...layout(plan).pos.values()]).rooms) : null;
+      draw();
+    });
     const say = (msg) => { hint.textContent = msg; tempHint = Date.now() + 5000; };
     const sectorName = (k) => k === PLUGS ? "Los enchufes" : ((plan.rooms || []).find((r) => groupKey(r.name) === k) || {}).name || "Ese sector";
     const unlockSector = (k) => {
@@ -711,21 +729,106 @@
             "Mantén presionada una habitación, su candado o una luz para desbloquear ese sector 30 s.";
     }
 
+    // Etiqueta corta: solo lo que distingue al aparato en su habitación («2» en «Cocina 2»);
+    // a un enchufe no se le repite «Enchufe» (el color y la forma ya lo dicen). Solo presentación.
+    function shortLabel(b, i, room) {
+      if (edit || !b.name) return String(i + 1);
+      const n = window.NexusPlanGeom.plainName(b.name, isPlug(b));
+      return room && fold(n).startsWith(fold(room.name)) ? n.slice(room.name.length).trim() : n;
+    }
+
+    // Nombre en una o dos líneas centradas (la segunda bajo la primera)
+    function nameText(lines, x, y) {
+      const t = sv("text", { x, y, class: "lamp-name" });
+      lines.forEach((l, j) => t.append(sv("tspan", j ? { x, dy: (window.NexusPlanGeom.NAME * 1.15).toFixed(2) } : { x }, l)));
+      return t;
+    }
+
+    // «Sin conexión» en una o dos líneas («Sin» / «conexión»), siempre visible
+    function stateText(lines, x, y) {
+      const t = sv("text", { x, y, class: "lamp-state" });
+      lines.forEach((l, j) => t.append(sv("tspan", j ? { x, dy: (window.NexusPlanGeom.STATE * 1.15).toFixed(2) } : { x }, l)));
+      return t;
+    }
+
+    // Resumen al lado del plano, en la franja que deja libre un plano alto o en L (sin achicarlo):
+    // cuántos responden, cuáles no y una leyenda. Tocar un aparato sin conexión abre el mismo aviso
+    // con «Reintentar» que tocarlo en el plano: no manda órdenes ni se salta candados.
+    // grid: el plano en baldosas; el resumen va siempre (tiene su franja) y, si el espacio que queda
+    // cambia de forma, las baldosas se vuelven a repartir.
+    function sideSummary(st, vb, pos, dp, isGrid, tray, names) {
+      const G = window.NexusPlanGeom;
+      const side = h("aside", { class: "plan-side" + (edit ? " editing" : ""), "aria-label": edit ? "Ubicar luces" : "Resumen de aparatos" });
+      const fill = () => {
+        if (edit) {
+          // Al ubicar: resumen compacto, los nombres (si se abrieron) y «Sin ubicar»
+          side.replaceChildren(h("p", { class: "side-count" }, "Arrastra cada luz a su lugar. Tócala para que parpadee."), names || "", tray || "");
+          return;
+        }
+        const all = bulbs.filter((b) => pos.has(b.id));
+        const off = all.filter((b) => DS.view(b).connectivity === "offline");
+        const ok = all.length - off.length;
+        const rows = [h("p", { class: "side-count" + (off.length ? " bad" : "") }, off.length ? `${ok} conectados · ${off.length} sin conexión` : "Todo conectado")];
+        if (off.length) {
+          const byRoom = new Map();
+          for (const b of off) { const r = roomAt(dp, pos.get(b.id).x, pos.get(b.id).y); const k2 = r ? r.name : "Sin habitación"; if (!byRoom.has(k2)) byRoom.set(k2, []); byRoom.get(k2).push(b); }
+          const ul = h("ul", { class: "side-off" });
+          for (const [room, list] of [...byRoom.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+            const li = h("li", {}, h("span", { class: "side-room" }, room));
+            for (const b of list) li.append(h("button", { class: "side-dev", type: "button", onclick: () => showOffline(b) }, b.name || (isPlug(b) ? "Enchufe" : "Luz")));
+            ul.append(li);
+          }
+          rows.push(ul);
+        }
+        if (tray) rows.push(tray);
+        rows.push(h("ul", { class: "side-legend", "aria-label": "Leyenda" },
+          h("li", {}, h("i", { class: "lg-ok" }), "Responde"), h("li", {}, h("i", { class: "lg-off" }), "Sin conexión"),
+          h("li", { html: N.ICON.lock }, h("span", {}, "Mantén presionado para desbloquear"))));
+        side.replaceChildren(...rows);
+      };
+      const place = () => {
+        const r = st.getBoundingClientRect();
+        const d = isGrid ? (r.width >= 640 ? { show: true, width: Math.round(Math.min(300, Math.max(210, r.width * 0.22))) } : { show: false, width: 0 })
+          : G.sidePanel({ w: r.width, h: r.height }, vb, { minW: 210, maxW: 300, gap: 16 });
+        st.classList.toggle("with-side", d.show);
+        st.style.setProperty("--side-w", d.show ? d.width + "px" : "0px");
+        if (d.show && !side.isConnected) { fill(); st.prepend(side); } else if (!d.show && side.isConnected) side.remove();
+        // Hoja angosta: sin franja, «Sin ubicar» y «Nombres» vuelven debajo/arriba del plano
+        if (!d.show) { if (names && !names.isConnected) st.before(names); if (tray && !tray.isConnected) st.after(tray); }
+        if (isGrid && r.width > 50 && r.height > 50) {
+          const a = (r.width - (d.show ? d.width + 16 : 0)) / r.height;
+          if (Math.abs(a - gridAspect) / gridAspect > 0.04) { gridAspect = a; if (st.isConnected) requestAnimationFrame(() => { if (st.isConnected && !edit) draw(); }); }
+        }
+      };
+      if (window.ResizeObserver) new ResizeObserver(place).observe(st);
+      requestAnimationFrame(place);
+    }
+
     function draw() {
-      const { pos, W, H, trayH } = layout(plan);
-      const svg = sv("svg", { viewBox: `0 0 ${W} ${H + trayH}`, class: "plan" + (edit ? " editing" : ""), role: "group", "aria-label": "Plano de la casa con las luces" });
+      const G = window.NexusPlanGeom;
+      const { pos: realPos, tray } = layout(plan);
+      // Las habitaciones con aparatos en baldosas iguales que llenan el espacio a la derecha del
+      // resumen, al mirar y al ubicar (mismo plano, mismo tamaño). Un recinto sin aparatos (un baño o
+      // recibidor) no aparece. Al ubicar, lo soltado se convierte a coordenadas del plano guardado.
+      const shown = edit && editRooms ? { ...plan, rooms: (plan.rooms || []).filter((r) => editRooms.has(r)) } : G.withDevices(plan, [...realPos.values()]);
+      const arr = (shown.rooms || []).length ? G.grid(shown, gridAspect) : null;
+      curGrid = arr;
+      const dp = arr ? arr.plan : plan;
+      const pos = arr ? new Map([...realPos].map(([id, p]) => [id, arr.point(p)])) : realPos;
+      const vb = arr ? { x: 0, y: 0, w: dp.width, h: dp.height } : G.viewBox(dp, [...pos.values()]);
+      const svg = sv("svg", { viewBox: G.viewBoxAttr(vb), preserveAspectRatio: "xMidYMid meet", class: "plan" + (edit ? " editing" : ""), role: "group", "aria-label": "Plano de la casa con las luces" });
       // Al ubicar luces el dedo arrastra la luz, no desplaza la hoja (si no, Android cancela el arrastre)
       svg.addEventListener("touchstart", (e) => { if (edit && e.target.closest && e.target.closest(".lamp")) e.preventDefault(); }, { passive: false });
       svg.addEventListener("touchmove", (e) => { if (edit) e.preventDefault(); }, { passive: false });
-      for (const r of plan.rooms || []) {
-        const col = zoneColor(r.name), k = groupKey(r.name), shut = isLocked(k);
+      for (const r of dp.rooms || []) {
+        const col = zoneColor(r.name), k = groupKey(r.name), shut = isLocked(k), chrome = G.roomChrome(r);
         const rg = sv("g", { class: "room-g " + (shut ? "locked" : "open"), style: "--zc:" + col });
         rg.append(sv("rect", { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.8, class: "room", style: `fill:${col}${shut ? "1a" : "33"};stroke:${col}` }),
           sv("text", { x: r.x + 1.6, y: r.y + 3.4, class: "room-name", style: `fill:${col}` }, r.name));
         const hasLights = lightsOnly().some((b) => roomOf(b) === r.name);
         if (!edit && hasLights) {
-          // Candado dentro de la habitación, arriba a la derecha
-          const lk = sv("g", { class: "room-lock", transform: `translate(${r.x + r.w - 3.4} ${r.y + 3.4})`, role: "button", tabindex: "0",
+          // Candado dentro de la habitación: arriba a la derecha (abajo si la habitación es angosta)
+          const lk = sv("g", { class: "room-lock", transform: `translate(${chrome.lock.x} ${chrome.lock.y})`, role: "button", tabindex: "0",
             "aria-label": `${r.name}: ${shut ? "bloqueado. Mantén presionado o pulsa L para desbloquear 30 segundos" : "desbloqueado. Toca para bloquear"}` });
           lk.append(sv("circle", { r: 3.6, class: "hit" }), sv("circle", { r: 2.5, class: "lock-bg" }), sv("circle", { r: 2.5, class: "hold-ring", pathLength: 100 }), lockGlyph(shut));
           DS.pressable(lk, { ms: HOLD_MS, enabled: () => !edit, onProgress: progress(lk), onHold: () => unlockSector(k),
@@ -737,37 +840,45 @@
         }
         svg.append(rg);
       }
-      if (trayH) svg.append(sv("text", { x: 2, y: H + 3.6, class: "room-name" }, edit ? "Sin ubicar: arrástralas a su lugar" : "Sin ubicar"));
+      // Nombre y estado sin encimarse ni salirse de su habitación (regla en plangeom.js).
+      // «Sin conexión» / «Comprobando…» entran al cálculo y nunca se ocultan.
+      const items = [];
       bulbs.forEach((b, i) => {
         const p = pos.get(b.id);
         if (!p) return;
-        const room = p.tray ? null : roomAt(plan, p.x, p.y);
+        const room = roomAt(dp, p.x, p.y), v = DS.view(b);
+        const state = !edit && (v.connectivity === "offline" || v.connectivity === "checking") ? v.text : "";
+        items.push({ b, i, p, room, id: b.id, x: p.x, y: p.y, text: shortLabel(b, i, room), state, area: G.roomArea(room) });
+      });
+      const where = G.labelLayout(items, { obstacles: edit && !arr ? [] : G.roomObstacles(dp.rooms), bounds: vb });
+      for (const it of items) {
+        const { b, i, p, room } = it;
         const v = DS.view(b);
-        // Solo lo que distingue a la ampolleta dentro de su habitación («2» en «Cocina 2»)
-        const label = edit ? String(i + 1) : !b.name ? String(i + 1) : room && fold(b.name).startsWith(fold(room.name)) ? b.name.slice(room.name.length).trim() : b.name;
-        const k = keyOf(b), shut = isLocked(k);
-        const g = sv("g", { class: "lamp " + v.cls + (isPlug(b) ? " plug" : "") + (v.isOn && v.canControl ? " on" : "") + (v.connectivity === "offline" ? " off" : "") + (shut ? " locked" : ""),
+        const k = keyOf(b), shut = isLocked(k), at = where.get(b.id) || { pos: "below", dx: 0, dy: 5.4, lines: [it.text], state: null }, lbl = at.pos;
+        const g = sv("g", { class: "lamp " + v.cls + (isPlug(b) ? " plug" : "") + (v.isOn && v.canControl ? " on" : "") + (v.connectivity === "offline" ? " off" : "") + (shut ? " locked" : "") + " lbl-" + lbl,
           transform: `translate(${p.x} ${p.y})`, role: "button", tabindex: "0",
           "aria-label": `${b.name || "Ampolleta " + (i + 1)}, ${v.text}${shut && !edit ? ", bloqueado" : ""}`,
           style: "--zc:" + (isPlug(b) ? PLUG_COLOR : zoneColor(room ? room.name : roomOf(b))) });
-        // Zona de toque más grande que el dibujo, para que sea fácil acertarle con el dedo
-        g.append(sv("circle", { r: 5.5, class: "hit" }), sv("circle", { r: 4.2, class: "halo" }), sv("circle", { r: 4.8, class: "hold-ring", pathLength: 100 }));
-        if (v.connectivity === "offline") g.append(sv("circle", { r: 3.3, class: "off-ring" }));
-        g.append(sv("circle", { r: 2.2, class: "dot" }));
+        // Zona de toque más grande que el dibujo (invisible), para que sea fácil acertarle con el dedo
+        // Lo visible pesa menos que antes (punto 1,9 · halo 3,1 · anillo 2,7); la zona de toque no cambia
+        g.append(sv("circle", { r: 5.5, class: "hit" }), sv("circle", { r: 3.1, class: "halo" }), sv("circle", { r: 3.7, class: "hold-ring", pathLength: 100 }));
+        if (v.connectivity === "offline") g.append(sv("circle", { r: 2.7, class: "off-ring" }));
+        g.append(sv("circle", { r: 1.9, class: "dot" }));
         // Insignia de conexión: verde si contesta, roja con «!» si no, gris mientras se comprueba
         if (!edit && v.connectivity !== "unknown") {
-          const badge = sv("g", { class: "conn-badge", transform: "translate(2.3 -2.3)", "aria-hidden": "true" });
-          badge.append(sv("circle", { r: 1.15 }));
-          if (v.connectivity === "offline") badge.append(sv("text", { y: 0.62, class: "conn-mark" }, "!"));
+          const badge = sv("g", { class: "conn-badge", transform: "translate(1.85 -1.85)", "aria-hidden": "true" });
+          badge.append(sv("circle", { r: 0.95 }));
+          if (v.connectivity === "offline") badge.append(sv("text", { y: 0.58, class: "conn-mark" }, "!"));
           g.append(badge);
         }
-        if (label) g.append(sv("text", { y: 6.4, class: "lamp-name" }, label));
-        if (!edit && (v.connectivity === "offline" || v.connectivity === "checking")) g.append(sv("text", { y: 8.6, class: "lamp-state" }, v.text));
-        attach(g, svg, b, p, H);
+        if (it.text) g.append(nameText(at.lines && at.lines.length ? at.lines : [it.text], at.dx, at.dy));
+        // «Sin conexión» siempre a la vista, en el lugar libre que calculó labelLayout
+        if (it.state && at.state) g.append(stateText(at.state.lines || [it.state], at.state.dx, at.state.dy));
+        attach(g, svg, b);
         DS.pressable(g, { ms: HOLD_MS, enabled: () => !edit, onProgress: progress(g), onHold: () => unlockSector(k),
           onTap: () => tapLamp(b) });
         svg.append(g);
-      });
+      }
       editBtn.textContent = edit ? "Listo" : "Ubicar luces";
       paintHint();
       // Los enchufes no son una habitación: su candado va junto a las herramientas del plano
@@ -781,7 +892,79 @@
           onTap: (e) => { if (!isLocked(PLUGS)) { locks.lock(PLUGS); say("Enchufes: bloqueados."); } else if (e.type === "keydown") unlockSector(PLUGS); else say(lockedMsg(PLUGS)); } });
         return btn;
       })() : null;
-      wrap.replaceChildren(h("div", { class: "plan-top" }, hint, plugLock || "", editBtn), note, svg);
+      stage = h("div", { class: "plan-stage" }, svg);
+      trayBox = trayStrip(tray, svg);
+      // Con baldosas, «Sin ubicar» y «Nombres» van en la franja lateral (así las baldosas miden lo
+      // mismo al mirar y al ubicar); si la hoja es angosta, debajo/arriba del plano como antes.
+      const box = edit && namesOpen ? namesForm() : null;
+      if (!edit || arr) sideSummary(stage, vb, pos, dp, !!arr, trayBox, box);
+      const tools = [hint, plugLock || "", edit ? namesBtn : "", editBtn];
+      const below = arr ? [] : [trayBox || ""], above = arr ? [] : [box || ""];
+      if (toolbar) { toolbar.replaceChildren(...tools); wrap.replaceChildren(note, ...above, stage, ...below); }
+      else wrap.replaceChildren(h("div", { class: "plan-top" }, ...tools), note, ...above, stage, ...below);
+    }
+
+    // Renombrar habitaciones (al ubicar luces). Solo cambia el nombre guardado de cada habitación;
+    // las luces con nombre automático («Cocina 1») toman el nombre nuevo. Los candados siguen al nombre.
+    let namesOpen = false;
+    const namesBtn = h("button", { class: "btn ghost", type: "button" }, "Nombres");
+    namesBtn.addEventListener("click", () => { namesOpen = !namesOpen; draw(); });
+    function namesForm() {
+      const rooms = (plan.rooms || []).filter((r) => !editRooms || editRooms.has(r));
+      const others = (plan.rooms || []).filter((r) => !rooms.includes(r)).map((r) => fold(r.name));
+      const err = h("p", { class: "names-err", role: "alert" });
+      const inputs = rooms.map((r) => h("input", { type: "text", value: r.name, maxlength: "24", autocomplete: "off", "aria-label": "Nombre de " + r.name }));
+      const ok = h("button", { class: "btn", type: "submit" }, "Guardar nombres");
+      const cancel = h("button", { class: "btn ghost", type: "button" }, "Cancelar");
+      cancel.addEventListener("click", () => { namesOpen = false; draw(); });
+      const form = h("form", { class: "room-names", "aria-label": "Nombres de las habitaciones" },
+        h("div", { class: "names-grid" }, ...rooms.map((r, i) => h("label", {}, h("span", {}, "Habitación " + (i + 1)), inputs[i]))),
+        h("div", { class: "names-actions" }, err, cancel, ok));
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const want = inputs.map((x) => x.value.trim().replace(/\s+/g, " "));
+        if (want.some((v) => !v)) { err.textContent = "Cada habitación necesita un nombre."; return; }
+        if (new Set(want.map(fold)).size !== want.length) { err.textContent = "Dos habitaciones no pueden llamarse igual."; return; }
+        // Un recinto sin aparatos (no se muestra) sigue guardado con su nombre
+        if (want.some((v) => others.includes(fold(v)))) { err.textContent = "Ese nombre ya lo usa un recinto sin aparatos del plano guardado. Elige otro."; return; }
+        const changes = rooms.map((r, i) => [r.name, want[i]]).filter(([a, b]) => a !== b);
+        if (!changes.length) { namesOpen = false; draw(); return; }
+        // Luces con nombre automático en las habitaciones que cambian (se miran antes de renombrar)
+        const auto = new Set(lightsOnly().filter((b) => changes.some(([old]) => roomOf(b) === old) && isAuto(b.name)).map((b) => b.id));
+        const before = rooms.map((r) => r.name);
+        ok.disabled = true; ok.textContent = "Guardando…";
+        rooms.forEach((r, i) => { r.name = want[i]; });
+        try { await onSave(plan); savePlan(plan); }
+        catch (er) { rooms.forEach((r, i) => { r.name = before[i]; }); ok.disabled = false; ok.textContent = "Guardar nombres"; err.textContent = "No se pudo guardar: " + er.message; return; }
+        namesOpen = false;
+        say("Nombres guardados.");
+        draw();
+        try { await renumber(changes.map(([, n]) => n), auto); }
+        catch { say("Nombres guardados. Algunas luces sin conexión conservan su nombre anterior."); }
+        draw();
+      });
+      return form;
+    }
+
+    // «Sin ubicar»: franja HTML bajo el plano. En uso normal se tocan como cualquier luz; al ubicar
+    // se arrastran al plano, y una luz del plano arrastrada aquí vuelve a «Sin ubicar».
+    // Sin aparatos sin ubicar y fuera de edición no ocupa espacio.
+    function trayStrip(tray, svg) {
+      if (!tray.length && !edit) return null;
+      const box = h("div", { class: "plan-tray" + (edit ? " editing" : ""), role: "group", "aria-label": "Sin ubicar" });
+      box.append(h("span", { class: "plan-tray-title" }, edit ? (tray.length ? "Sin ubicar: arrástralas al plano" : "Arrastra aquí una luz para dejarla sin ubicar") : "Sin ubicar"));
+      for (const b of tray) {
+        const i = bulbs.indexOf(b), v = DS.view(b), k = keyOf(b), shut = isLocked(k);
+        const chip = h("div", { class: "plan-chip lamp-chip " + v.cls + (isPlug(b) ? " plug" : "") + (v.isOn && v.canControl ? " on" : "") + (shut && !edit ? " locked" : ""),
+          role: "button", tabindex: "0", style: "--zc:" + (isPlug(b) ? PLUG_COLOR : zoneColor(roomOf(b))),
+          "aria-label": `${b.name || "Ampolleta " + (i + 1)}, ${v.text}${shut && !edit ? ", bloqueado" : ""}${edit ? ". Arrástrala al plano" : ""}` });
+        chip.append(h("span", { class: "chip-dot", "aria-hidden": "true" }), h("span", { class: "chip-name" }, edit ? `${i + 1} · ${b.name || "Sin nombre"}` : b.name || String(i + 1)));
+        if (!edit && (v.connectivity === "offline" || v.connectivity === "checking")) chip.append(h("span", { class: "chip-state" }, v.text));
+        if (edit) dragChip(chip, b, svg);
+        else DS.pressable(chip, { ms: HOLD_MS, onProgress: progress(chip), onHold: () => unlockSector(k), onTap: () => tapLamp(b) });
+        box.append(chip);
+      }
+      return box;
     }
 
     function tapLamp(b) {
@@ -796,38 +979,95 @@
       apply({ target: b.id, on: !b.on }).catch((err) => { say(err.message); draw(); });
     }
 
-    function attach(g, svg, b, p, H) {
+    // Pantalla → coordenadas del plano. getScreenCTM ya incluye el viewBox recortado y la escala.
+    const toPlan = (svg, x, y) => { const m = svg.getScreenCTM(); const pt = svg.createSVGPoint(); pt.x = x; pt.y = y; return pt.matrixTransform(m.inverse()); };
+    const inside = (el, x, y) => { if (!el) return false; const r = el.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; };
+
+    // Suelta una luz: sobre «Sin ubicar» se quita su marca; sobre el plano se guarda donde quedó.
+    // Solo cambia la marca de esa luz (las demás quedan tal cual).
+    async function dropAt(b, svg, x, y) {
+      plan.marks = plan.marks || {};
+      const before = roomOf(b);
+      let room = null;
+      if (inside(trayBox, x, y)) delete plan.marks[b.id];
+      else if (curGrid) {
+        // Baldosa → plano guardado. En el pasillo, la franja lateral o fuera: no cambia nada.
+        const real = curGrid.unpoint(toPlan(svg, x, y));
+        if (!real || !inside(svg, x, y)) return draw();
+        plan.marks[b.id] = { x: real.x, y: real.y };
+        room = real.room;
+      } else if (inside(stage, x, y)) {
+        const q = toPlan(svg, x, y);
+        // Solo la luz que se soltó; queda dentro del lienzo del plano
+        const W = plan.width || 100, H = plan.height || 60, cl = (v, m) => Math.round(Math.min(m, Math.max(0, v)) * 10) / 10;
+        plan.marks[b.id] = { x: cl(q.x, W), y: cl(q.y, H) };
+        room = roomAt(plan, q.x, q.y);
+      } else return draw(); // fuera de los dos: no cambia nada
+      try {
+        await onSave(plan);
+        savePlan(plan);
+        // Toma el nombre de la habitación nueva y se renumeran las dos habitaciones
+        await renumber([before, room && room.name]);
+      } catch (err) { N.toast(err.message); }
+      draw();
+    }
+
+    function attach(g, svg, b) {
       let start = null, moved = false;
-      const toPlan = (e) => { const m = svg.getScreenCTM(); const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; return pt.matrixTransform(m.inverse()); };
       g.addEventListener("pointerdown", (e) => {
         if (!edit) return;
         e.preventDefault();
-        start = toPlan(e); moved = false;
+        start = toPlan(svg, e.clientX, e.clientY); moved = false;
         g.setPointerCapture(e.pointerId);
       });
       g.addEventListener("pointermove", (e) => {
         if (!edit || !start) return;
-        const q = toPlan(e);
+        const q = toPlan(svg, e.clientX, e.clientY);
         if (Math.hypot(q.x - start.x, q.y - start.y) > 1.5) moved = true;
         if (moved) g.setAttribute("transform", `translate(${q.x} ${q.y})`);
+        if (trayBox) trayBox.classList.toggle("drop", moved && inside(trayBox, e.clientX, e.clientY));
       });
-      g.addEventListener("pointerup", async (e) => {
+      g.addEventListener("pointerup", (e) => {
         if (!edit || !start) return;
-        const q = toPlan(e); start = null;
+        start = null;
         if (!moved) { cmd(b.ip, "identify", "").catch((err) => N.toast(err.message)); return; }
-        plan.marks = plan.marks || {};
-        const before = roomOf(b);
-        if (q.y > H) delete plan.marks[b.id]; // de vuelta a «sin ubicar»
-        else plan.marks[b.id] = { x: Math.round(q.x * 10) / 10, y: Math.round(q.y * 10) / 10 };
-        const room = q.y <= H ? roomAt(plan, q.x, q.y) : null;
-        try {
-          await onSave(plan);
-          savePlan(plan);
-          // Toma el nombre de la habitación nueva y se renumeran las dos habitaciones
-          await renumber([before, room && room.name]);
-        } catch (err) { N.toast(err.message); }
-        draw();
+        dropAt(b, svg, e.clientX, e.clientY);
       });
+      g.addEventListener("pointercancel", () => { if (start) { start = null; draw(); } });
+    }
+
+    // Arrastrar desde «Sin ubicar» al plano (la ficha sigue al dedo)
+    function dragChip(chip, b, svg) {
+      let sx = 0, sy = 0, down = false, moved = false, ghost = null;
+      const endGhost = () => { if (ghost) { ghost.remove(); ghost = null; } chip.classList.remove("dragging"); chip.style.transform = ""; };
+      chip.addEventListener("pointerdown", (e) => {
+        if (!edit) return;
+        e.preventDefault();
+        down = true; moved = false; sx = e.clientX; sy = e.clientY;
+        chip.setPointerCapture(e.pointerId);
+      });
+      chip.addEventListener("pointermove", (e) => {
+        if (!down) return;
+        const dx = e.clientX - sx, dy = e.clientY - sy;
+        if (!moved && Math.hypot(dx, dy) > 8) {
+          moved = true; chip.classList.add("dragging");
+          const r = chip.getBoundingClientRect();
+          ghost = chip.cloneNode(true);
+          ghost.classList.add("plan-ghost");
+          Object.assign(ghost.style, { position: "fixed", left: r.left + "px", top: r.top + "px", width: r.width + "px", margin: "0", zIndex: "1000", pointerEvents: "none" });
+          document.body.append(ghost);
+        }
+        if (moved && ghost) ghost.style.transform = `translate(${dx}px, ${dy}px)`;
+        if (trayBox) trayBox.classList.toggle("drop", moved && inside(trayBox, e.clientX, e.clientY));
+      });
+      chip.addEventListener("pointerup", (e) => {
+        if (!down) return;
+        down = false;
+        endGhost();
+        if (!moved) { cmd(b.ip, "identify", "").catch((err) => N.toast(err.message)); return; }
+        dropAt(b, svg, e.clientX, e.clientY);
+      });
+      chip.addEventListener("pointercancel", () => { if (down) { down = false; endGhost(); draw(); } });
     }
 
     // No se redibuja mientras el dedo mantiene presionado (se perdería el progreso)

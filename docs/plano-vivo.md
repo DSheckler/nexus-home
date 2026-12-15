@@ -66,7 +66,60 @@ Servidor: `POST /api/lights/state` guarda `connectivity` (solo online|checking|o
 al refrescar desde la nube de Shelly, actualiza `connectivity`, `off` y `lastSeenAt`
 (`src/lightstate.js`, probado en `test/lightstate.test.js`).
 
-## Límite actual: Plano de respaldo sin app
+## Tamaño del plano en la tablet (1.41.1)
+
+La hoja Casa tiene su propia clase (`.house-sheet`): casi toda la pantalla (122rem de ancho como máximo
+y el alto de la pantalla menos un margen). El selector «Plano | Habitaciones», el aviso y los botones
+del plano (Enchufes, Ubicar luces) van en el encabezado; los extras (Plantas, Familia lejos, Vacaciones,
+Luces, Sensor, invitados) en una fila compacta abajo. El plano ocupa todo el resto (`.plan-stage`).
+
+`public/js/plangeom.js` (probado en `test/plangeom.test.js`) hace solo cálculos de presentación:
+
+- **Recorte**: el dibujo se ajusta a las habitaciones y luces ubicadas, con un margen pequeño. Si ya
+  llenan el lienzo, el recorte es casi nulo. No cambia `plan.rooms` ni `plan.marks`; al arrastrar, la
+  conversión pantalla → plano usa `getScreenCTM`, que ya incluye el recorte.
+- **«Sin ubicar»** es una franja bajo el plano (no agranda el dibujo). Al ubicar se arrastra desde ahí
+  al plano, y una luz del plano arrastrada a la franja vuelve a «Sin ubicar». Vacía y fuera de edición
+  no ocupa espacio.
+- **Ubicación automática** (luces sin marca con el nombre exacto de una habitación): grilla con la mayor
+  separación posible, bajo el nombre y lejos del candado. Las marcas manuales nunca se mueven.
+- **Candado** arriba a la derecha; en una habitación angosta, abajo, para no tapar el nombre.
+- **Etiquetas** (`labelLayout`, 1.41.3): el nombre (2,0) y el texto de estado (1,7, «Sin conexión» o
+  «Comprobando…») se calculan juntos con un respiro mínimo (`BREATH` 0,8 ≈ 6 px en la tablet) con otros
+  textos, con lo visible de otras luces (halo, anillo rojo, insignia), con nombres y candados de
+  habitación y con los bordes. Se prefiere el bloque «nombre y debajo el estado», del mismo lado del
+  punto. En una habitación densa gana el estado: «Sin conexión» va pegado a su luz (en una o dos
+  líneas) y el número corto se oculta hasta enfocar o ubicar. Los aparatos con estado se ubican
+  primero. Un nombre largo se parte en dos líneas o se corre hacia adentro; a los enchufes no se les
+  repite «Enchufe» (solo en el plano; el nombre guardado no cambia). Determinista. El Plano de
+  respaldo usa la misma regla.
+- **Peso visual**: punto 1,9, halo 3,1 y anillo rojo 2,7 (antes 2,2 · 3,7 · 3,2); la zona de toque
+  invisible sigue en 5,5.
+- **Habitaciones en baldosas** (1.41.6–1.41.7): solo se dibujan las habitaciones con algún aparato
+  (`withDevices`); un baño o recibidor sin aparatos no aparece, ni al mirar ni al ubicar. Cada una
+  ocupa una baldosa igual (`grid`): juntas llenan el espacio a la derecha del resumen (4 → 2×2), en
+  el orden de lectura de la casa y con un pasillo entre ellas. Cada aparato conserva su posición
+  relativa dentro de su habitación. El Plano de respaldo usa las mismas baldosas.
+- **Ubicar luces sobre las baldosas** (1.41.7): «Ubicar luces» muestra exactamente las mismas
+  baldosas y del mismo tamaño. Al soltar, `grid().unpoint(q)` convierte el punto de la baldosa al
+  plano guardado: se toma la fracción dentro del interior útil de la baldosa (4 a los lados, 7 arriba
+  para el nombre, 4 abajo; lo de fuera se ajusta al borde) y se lleva a la habitación real, a ≥ 0,5 de
+  sus bordes. Solo cambia la marca de la luz soltada. Soltar en el pasillo, en la franja lateral o
+  fuera no cambia nada; soltar en «Sin ubicar» (ahora en la franja lateral) quita solo su marca.
+  Las baldosas visibles se congelan al entrar: si se mueve el último aparato de una habitación, su
+  baldosa sigue hasta tocar «Listo»; después deja de mostrarse. «Nombres» muestra solo las
+  habitaciones visibles y no deja usar el nombre de un recinto oculto. Nada se borra del plano guardado.
+- **Renombrar habitaciones** (1.41.6): en «Ubicar luces» → «Nombres». Cada nombre es obligatorio,
+  único y de hasta 24 letras. Se guarda solo el nombre de la habitación; las luces con nombre
+  automático («Cocina 1») pasan a llamarse como la habitación nueva. Una luz sin conexión conserva su
+  nombre (se avisa) y puede renombrarse después. El candado de esa habitación sigue al nombre nuevo.
+- **Resumen lateral** (`sidePanel`): si el plano es alto o en L y deja una franja libre de al menos
+  ~21 rem, a la izquierda aparece un resumen: «X conectados · Y sin conexión», los aparatos sin
+  conexión por habitación y una leyenda. El dibujo conserva su tamaño. Tocar un aparato abre el mismo
+  aviso con «Reintentar» que tocarlo en el plano: no manda órdenes ni se salta candados. No aparece
+  al ubicar luces ni cuando el plano llena la hoja.
+
+
 
 Sin la app de la tablet (navegador), **Habitaciones** usa los candados y reglas de esta página, pero el
 **Plano de respaldo** (`floorPlan` en `home.js`, aparatos de `/api/devices`) todavía **no tiene candado**:

@@ -224,7 +224,10 @@ servidor como secretos `SHELLY_AUTH_KEY` y `SHELLY_SERVER`. Después registra lo
 
 - **Revisar y probar:** `npm run check` (sintaxis) y `npm test` (tests con datos simulados, sin red).
 - **Publicar un cambio:** sube `VERSION` en `src/index.js` y ejecuta `npx wrangler deploy`. La tablet se
-  recarga sola.
+  recarga sola. El Worker sirve el HTML con cada JS/CSS en `?v=<VERSION>` (`src/assets.js`): el HTML va
+  sin caché, los JS/CSS de la versión vigente con caché larga e immutable y los de otra versión sin
+  caché, así la tablet nunca mezcla archivos de dos publicaciones. Fuentes, iconos y manifest no llevan
+  versión y se revalidan en cada uso.
 - **Probar en el PC:** copia `.dev.vars.example` como `.dev.vars`, ejecuta `npm run dev` y abre
   `http://localhost:8787/#token=<tu NEXUS_TOKEN de .dev.vars>`.
 - **Ver el cielo a otra hora o con otro tiempo:** agrega `?cielo=21:30` y/o `?clima=sun|partly|cloudy|rain|snow`

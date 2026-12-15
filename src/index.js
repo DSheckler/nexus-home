@@ -22,11 +22,13 @@ import * as L from "./life.js";
 import { getAir, getAurora } from "./outdoor.js";
 import * as S from "./smart.js";
 import { handlePush, startWatches, ensureWatches, watchStatus } from "./gcalpush.js";
+import { serveAsset } from "./assets.js";
 
 export { HomeHub } from "./hub.js";
 
-// Cambiar en cada publicación: la tablet se recarga sola al detectarlo.
-const VERSION = "1.41.0";
+// Cambiar en cada publicación: la tablet se recarga sola al detectarlo, y todos los JS/CSS del
+// panel se piden con ?v=VERSION (src/assets.js), así nunca se mezclan archivos de dos versiones.
+const VERSION = "1.41.7";
 
 // Todo lo de la casa en una sola petición para el panel
 // Orden de luces validada (lightCmd) y a qué aparatos va (resolveTargets): src/lightstate.js
@@ -722,7 +724,8 @@ export default {
       }
     }
 
-    // Todo lo demás: archivos estáticos del dashboard
-    return env.ASSETS.fetch(request);
+    // Todo lo demás: archivos estáticos del dashboard. HTML, JS y CSS pasan por aquí
+    // (assets.run_worker_first en wrangler.jsonc) para llevar la versión; el resto va directo.
+    return serveAsset(request, env.ASSETS, VERSION);
   },
 };
