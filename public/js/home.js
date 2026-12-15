@@ -1056,19 +1056,26 @@
     // Nombre y «Sin conexión» sin encimarse ni salirse de su habitación (misma regla que la tablet)
     const roomOfPt = (x, y) => (plan.rooms || []).find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
     const offline = (d) => (window.NexusDevState ? window.NexusDevState.view(d).connectivity : d.online === false ? "offline" : "online") === "offline";
-    const items = Object.entries(plan.marks || {}).filter(([k]) => byKey.has(k)).map(([k, p]) => ({ id: k, x: p.x, y: p.y, text: byKey.get(k).name, state: offline(byKey.get(k)) ? "Sin conexión" : "", area: G && G.roomArea(roomOfPt(p.x, p.y)) }));
+    const items = Object.entries(plan.marks || {}).filter(([k]) => byKey.has(k)).map(([k, p]) => ({ id: k, x: p.x, y: p.y, text: G ? G.plainName(byKey.get(k).name, byKey.get(k).kind === "plug") : byKey.get(k).name, state: offline(byKey.get(k)) ? "Sin conexión" : "", area: G && G.roomArea(roomOfPt(p.x, p.y)) }));
     const where = G ? G.labelLayout(items, { obstacles: G.roomObstacles(plan.rooms), bounds: vb }) : new Map();
     for (const [key, pos] of Object.entries(plan.marks || {})) {
       const d = byKey.get(key);
       if (!d) continue;
-      const at = where.get(key) || { pos: "below", dx: 0, dy: 6.6, state: { dx: 0, dy: 8.8 } }, lbl = at.pos;
+      const at = where.get(key) || { pos: "below", dx: 0, dy: 5.4, lines: [d.name], state: { dx: 0, dy: 7.8 } }, lbl = at.pos;
       // Mismo estado visual que el plano de la tablet (devstate.js)
       const DS = window.NexusDevState, v = DS ? DS.view(d) : { cls: "", text: "", connectivity: d.online === false ? "offline" : "online", isOn: !!d.on };
       const g = svgEl("g", { class: "lamp " + v.cls + (v.isOn ? " on" : "") + (v.connectivity === "offline" ? " off" : "") + " lbl-" + lbl, transform: `translate(${pos.x} ${pos.y})`, role: "button", tabindex: "0", "aria-label": d.name + (v.text ? ", " + v.text : "") });
-      g.append(svgEl("circle", { r: 3.7, class: "halo" }));
-      if (v.connectivity === "offline") g.append(svgEl("circle", { r: 3.3, class: "off-ring" }));
-      g.append(svgEl("circle", { r: 2.2, class: "dot" }), svgEl("text", { x: at.dx, y: at.dy, class: "lamp-name" }, d.name));
-      if (v.connectivity === "offline" && at.state) g.append(svgEl("text", { x: at.state.dx, y: at.state.dy, class: "lamp-state" }, "Sin conexión"));
+      g.append(svgEl("circle", { r: 3.1, class: "halo" }));
+      if (v.connectivity === "offline") g.append(svgEl("circle", { r: 2.7, class: "off-ring" }));
+      // Nombre en una o dos líneas (misma regla y tamaños que la tablet)
+      const nameT = svgEl("text", { x: at.dx, y: at.dy, class: "lamp-name" });
+      (at.lines && at.lines.length ? at.lines : [d.name]).forEach((l, j) => nameT.append(svgEl("tspan", j ? { x: at.dx, dy: ((G ? G.NAME : 2) * 1.15).toFixed(2) } : { x: at.dx }, l)));
+      g.append(svgEl("circle", { r: 1.9, class: "dot" }), nameT);
+      if (v.connectivity === "offline" && at.state) {
+        const st = svgEl("text", { x: at.state.dx, y: at.state.dy, class: "lamp-state" });
+        (at.state.lines || ["Sin conexión"]).forEach((l, j) => st.append(svgEl("tspan", j ? { x: at.state.dx, dy: ((G ? G.STATE : 1.7) * 1.15).toFixed(2) } : { x: at.state.dx }, l)));
+        g.append(st);
+      }
       g.addEventListener("click", async () => {
         if (v.connectivity === "offline") return N.toast(DS ? DS.offlineMessage(d.name) : d.name + " no responde");
         const on = !d.on;

@@ -713,10 +713,64 @@
             "Mantén presionada una habitación, su candado o una luz para desbloquear ese sector 30 s.";
     }
 
-    // Etiqueta corta: solo lo que distingue al aparato en su habitación («2» en «Cocina 2»)
+    // Etiqueta corta: solo lo que distingue al aparato en su habitación («2» en «Cocina 2»);
+    // a un enchufe no se le repite «Enchufe» (el color y la forma ya lo dicen). Solo presentación.
     function shortLabel(b, i, room) {
       if (edit || !b.name) return String(i + 1);
-      return room && fold(b.name).startsWith(fold(room.name)) ? b.name.slice(room.name.length).trim() : b.name;
+      const n = window.NexusPlanGeom.plainName(b.name, isPlug(b));
+      return room && fold(n).startsWith(fold(room.name)) ? n.slice(room.name.length).trim() : n;
+    }
+
+    // Nombre en una o dos líneas centradas (la segunda bajo la primera)
+    function nameText(lines, x, y) {
+      const t = sv("text", { x, y, class: "lamp-name" });
+      lines.forEach((l, j) => t.append(sv("tspan", j ? { x, dy: (window.NexusPlanGeom.NAME * 1.15).toFixed(2) } : { x }, l)));
+      return t;
+    }
+
+    // «Sin conexión» en una o dos líneas («Sin» / «conexión»), siempre visible
+    function stateText(lines, x, y) {
+      const t = sv("text", { x, y, class: "lamp-state" });
+      lines.forEach((l, j) => t.append(sv("tspan", j ? { x, dy: (window.NexusPlanGeom.STATE * 1.15).toFixed(2) } : { x }, l)));
+      return t;
+    }
+
+    // Resumen al lado del plano, en la franja que deja libre un plano alto o en L (sin achicarlo):
+    // cuántos responden, cuáles no y una leyenda. Tocar un aparato sin conexión abre el mismo aviso
+    // con «Reintentar» que tocarlo en el plano: no manda órdenes ni se salta candados.
+    function sideSummary(st, vb, pos) {
+      const G = window.NexusPlanGeom;
+      const side = h("aside", { class: "plan-side", "aria-label": "Resumen de aparatos" });
+      const fill = () => {
+        const all = bulbs.filter((b) => pos.has(b.id));
+        const off = all.filter((b) => DS.view(b).connectivity === "offline");
+        const ok = all.length - off.length;
+        const rows = [h("p", { class: "side-count" + (off.length ? " bad" : "") }, off.length ? `${ok} conectados · ${off.length} sin conexión` : "Todo conectado")];
+        if (off.length) {
+          const byRoom = new Map();
+          for (const b of off) { const r = roomAt(plan, pos.get(b.id).x, pos.get(b.id).y); const k2 = r ? r.name : "Sin habitación"; if (!byRoom.has(k2)) byRoom.set(k2, []); byRoom.get(k2).push(b); }
+          const ul = h("ul", { class: "side-off" });
+          for (const [room, list] of [...byRoom.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+            const li = h("li", {}, h("span", { class: "side-room" }, room));
+            for (const b of list) li.append(h("button", { class: "side-dev", type: "button", onclick: () => showOffline(b) }, b.name || (isPlug(b) ? "Enchufe" : "Luz")));
+            ul.append(li);
+          }
+          rows.push(ul);
+        }
+        rows.push(h("ul", { class: "side-legend", "aria-label": "Leyenda" },
+          h("li", {}, h("i", { class: "lg-ok" }), "Responde"), h("li", {}, h("i", { class: "lg-off" }), "Sin conexión"),
+          h("li", { html: N.ICON.lock }, h("span", {}, "Mantén presionado para desbloquear"))));
+        side.replaceChildren(...rows);
+      };
+      const place = () => {
+        const r = st.getBoundingClientRect();
+        const d = G.sidePanel({ w: r.width, h: r.height }, vb, { minW: 210, maxW: 300, gap: 16 });
+        st.classList.toggle("with-side", d.show);
+        st.style.setProperty("--side-w", d.show ? d.width + "px" : "0px");
+        if (d.show && !side.isConnected) { fill(); st.prepend(side); } else if (!d.show && side.isConnected) side.remove();
+      };
+      if (window.ResizeObserver) new ResizeObserver(place).observe(st);
+      requestAnimationFrame(place);
     }
 
     function draw() {
@@ -761,25 +815,26 @@
       for (const it of items) {
         const { b, i, p, room } = it;
         const v = DS.view(b);
-        const k = keyOf(b), shut = isLocked(k), at = where.get(b.id) || { pos: "below", dx: 0, dy: 6.4, state: null }, lbl = at.pos;
+        const k = keyOf(b), shut = isLocked(k), at = where.get(b.id) || { pos: "below", dx: 0, dy: 5.4, lines: [it.text], state: null }, lbl = at.pos;
         const g = sv("g", { class: "lamp " + v.cls + (isPlug(b) ? " plug" : "") + (v.isOn && v.canControl ? " on" : "") + (v.connectivity === "offline" ? " off" : "") + (shut ? " locked" : "") + " lbl-" + lbl,
           transform: `translate(${p.x} ${p.y})`, role: "button", tabindex: "0",
           "aria-label": `${b.name || "Ampolleta " + (i + 1)}, ${v.text}${shut && !edit ? ", bloqueado" : ""}`,
           style: "--zc:" + (isPlug(b) ? PLUG_COLOR : zoneColor(room ? room.name : roomOf(b))) });
         // Zona de toque más grande que el dibujo (invisible), para que sea fácil acertarle con el dedo
-        g.append(sv("circle", { r: 5.5, class: "hit" }), sv("circle", { r: 3.7, class: "halo" }), sv("circle", { r: 4.3, class: "hold-ring", pathLength: 100 }));
-        if (v.connectivity === "offline") g.append(sv("circle", { r: 3.2, class: "off-ring" }));
-        g.append(sv("circle", { r: 2.2, class: "dot" }));
+        // Lo visible pesa menos que antes (punto 1,9 · halo 3,1 · anillo 2,7); la zona de toque no cambia
+        g.append(sv("circle", { r: 5.5, class: "hit" }), sv("circle", { r: 3.1, class: "halo" }), sv("circle", { r: 3.7, class: "hold-ring", pathLength: 100 }));
+        if (v.connectivity === "offline") g.append(sv("circle", { r: 2.7, class: "off-ring" }));
+        g.append(sv("circle", { r: 1.9, class: "dot" }));
         // Insignia de conexión: verde si contesta, roja con «!» si no, gris mientras se comprueba
         if (!edit && v.connectivity !== "unknown") {
-          const badge = sv("g", { class: "conn-badge", transform: "translate(2.2 -2.2)", "aria-hidden": "true" });
-          badge.append(sv("circle", { r: 1.05 }));
+          const badge = sv("g", { class: "conn-badge", transform: "translate(1.85 -1.85)", "aria-hidden": "true" });
+          badge.append(sv("circle", { r: 0.95 }));
           if (v.connectivity === "offline") badge.append(sv("text", { y: 0.58, class: "conn-mark" }, "!"));
           g.append(badge);
         }
-        if (it.text) g.append(sv("text", { x: at.dx, y: at.dy, class: "lamp-name" }, it.text));
+        if (it.text) g.append(nameText(at.lines && at.lines.length ? at.lines : [it.text], at.dx, at.dy));
         // «Sin conexión» siempre a la vista, en el lugar libre que calculó labelLayout
-        if (it.state && at.state) g.append(sv("text", { x: at.state.dx, y: at.state.dy, class: "lamp-state" }, it.state));
+        if (it.state && at.state) g.append(stateText(at.state.lines || [it.state], at.state.dx, at.state.dy));
         attach(g, svg, b);
         DS.pressable(g, { ms: HOLD_MS, enabled: () => !edit, onProgress: progress(g), onHold: () => unlockSector(k),
           onTap: () => tapLamp(b) });
@@ -799,6 +854,7 @@
         return btn;
       })() : null;
       stage = h("div", { class: "plan-stage" }, svg);
+      if (!edit) sideSummary(stage, vb, pos);
       trayBox = trayStrip(tray, svg);
       const tools = [hint, plugLock || "", editBtn];
       if (toolbar) { toolbar.replaceChildren(...tools); wrap.replaceChildren(note, stage, trayBox || ""); }

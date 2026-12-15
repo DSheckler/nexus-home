@@ -36,7 +36,8 @@
   const viewBoxAttr = (b) => `${b.x} ${b.y} ${b.w} ${b.h}`;
 
   // Ancho aproximado de un texto en unidades del plano (fuente Figtree)
-  const textWidth = (s, size) => String(s || "").length * size * 0.56;
+  // Conservador: Figtree normal ≈ 0,55 em por letra; «Sin conexión» va en seminegrita (≈ 0,6 em)
+  const textWidth = (s, size, bold) => String(s || "").length * size * (bold ? 0.62 : 0.58);
 
   // Nombre de la habitación arriba a la izquierda y candado arriba a la derecha.
   // En una habitación angosta el candado baja a la esquina inferior para no tapar el nombre.
@@ -74,96 +75,157 @@
     return pts;
   }
 
-  // Dónde van el nombre y el texto de estado («Sin conexión», «Comprobando…») de cada aparato,
-  // sin encimarse con otros puntos, otras etiquetas, nombres de habitación, candados ni bordes.
-  // - El estado nunca se oculta: debajo, arriba o al lado del punto; si nada está libre, en el
-  //   lugar con menos choque.
-  // - El nombre va debajo; si choca, arriba; puede correrse a un lado para no salirse de su
-  //   habitación; si no cabe en ninguna parte, oculto (se ve al enfocar y al ubicar).
+  // Dónde van el nombre y el texto de estado («Sin conexión», «Comprobando…») de cada aparato.
+  // No basta con no encimarse: cada texto deja un respiro (BREATH) con otros textos, figuras de
+  // otras luces (halo, anillo rojo, insignia), nombres y candados de habitación y bordes.
+  // - Nombre y estado van como bloque, del mismo lado del punto: nombre y debajo el estado.
+  // - En una habitación densa, el estado gana: «Sin conexión» se ve siempre, y el nombre (corto,
+  //   numérico) se oculta hasta enfocar o ubicar.
+  // - Un nombre largo puede partirse en dos líneas o correrse hacia adentro de su habitación.
   // Determinista: de arriba abajo y de izquierda a derecha.
   // items: { id, x, y, text, size?, state?, stateSize?, area?: { x0, y0, x1, y1 } }
-  // opts: { obstacles, bounds: { x, y, w, h }, below, above }
-  // Devuelve Map id → { pos: below|above|hidden|none, dx, dy, state: { dx, dy } | null }
-  const DOT = 2.7, NAME = 1.8, STATE = 1.5, EDGE = 0.4;
-  const hitBox = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
-  // Caja de un texto centrado en (x, y = línea base)
-  function textBox(x, y, text, size) {
-    const sz = size || NAME, w = textWidth(text, sz) + 0.4;
-    return { x0: x - w / 2, x1: x + w / 2, y0: y - sz * 0.85, y1: y + sz * 0.25 };
+  // opts: { obstacles, bounds: { x, y, w, h } }
+  // Devuelve Map id → { pos: below|above|hidden|none, dx, dy, lines: [..], state: { dx, dy } | null }
+  const NAME = 2.0, STATE = 1.7;  // tamaños de letra (iguales al CSS: .lamp-name / .lamp-state)
+  const VIS = 3.2;                 // lo visible de un aparato alrededor de su centro (halo e insignia)
+  const BREATH = 0.8;              // respiro mínimo entre textos y con lo demás (≈ 6 px en la tablet)
+  const OWN = 0.6;                 // separación del texto con su propio aparato (cerca, sin tocarlo)
+  const EDGE = 0.9;                // respiro con el borde de la habitación
+  const LH = 1.15;                 // alto de línea, en tamaños de letra
+  // Tocarse justo en el borde no es chocar (tolerancia para errores de redondeo)
+  const E = 1e-6;
+  const hitBox = (a, b) => a.x0 < b.x1 - E && b.x0 < a.x1 - E && a.y0 < b.y1 - E && b.y0 < a.y1 - E;
+  const grow = (b, m) => ({ x0: b.x0 - m, x1: b.x1 + m, y0: b.y0 - m, y1: b.y1 + m });
+  // Caja de un texto (una o más líneas) centrado en x, con la primera línea base en y
+  function textBox(x, y, text, size, bold) {
+    const sz = size || NAME, lines = Array.isArray(text) ? text : [text];
+    const w = Math.max(...lines.map((l) => textWidth(l, sz, bold))) + 0.3;
+    return { x0: x - w / 2, x1: x + w / 2, y0: y - sz * 0.85, y1: y + (lines.length - 1) * sz * LH + sz * 0.25 };
+  }
+  // Un nombre largo en dos líneas parejas («Lámpara y» / «estante»); null si no conviene
+  function splitName(text) {
+    const words = String(text || "").trim().split(/\s+/);
+    if (words.length < 2) return null;
+    let best = null;
+    for (let k = 1; k < words.length; k++) {
+      const a = words.slice(0, k).join(" "), b = words.slice(k).join(" ");
+      const w = Math.max(a.length, b.length);
+      if (!best || w < best.w) best = { w, lines: [a, b] };
+    }
+    return best.lines;
   }
   const overlap = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
   function labelLayout(items, opts) {
     const o = opts || {};
-    const below = o.below || 6.4, above = o.above || 4.1;
     const list = items || [];
-    const dots = list.map((it) => ({ x0: it.x - DOT, x1: it.x + DOT, y0: it.y - DOT, y1: it.y + DOT }));
-    const fixed = o.obstacles || [];
+    const lamps = list.map((it) => ({ x0: it.x - VIS, x1: it.x + VIS, y0: it.y - VIS, y1: it.y + VIS }));
+    const fixed = (o.obstacles || []).map((b) => grow(b, BREATH));
     const vb = o.bounds ? { x0: o.bounds.x, y0: o.bounds.y, x1: o.bounds.x + o.bounds.w, y1: o.bounds.y + o.bounds.h } : null;
-    const placed = [];
+    const placed = []; // cajas ya puestas, con su respiro
     const out = new Map();
-    const order = list.map((_, i) => i).sort((a, b) => (list[a].y - list[b].y) || (list[a].x - list[b].x) || String(list[a].id).localeCompare(String(list[b].id)));
+    // Primero los aparatos con estado («Sin conexión» tiene prioridad), luego el resto
+    const sorted = list.map((_, i) => i).sort((a, b) => (list[a].y - list[b].y) || (list[a].x - list[b].x) || String(list[a].id).localeCompare(String(list[b].id)));
+    const order = sorted.filter((i) => list[i].state).concat(sorted.filter((i) => !list[i].state));
     for (const i of order) {
-      const it = list[i];
-      // Límite de cada texto: su habitación (si se sabe) dentro de lo dibujado
+      const it = list[i], nSz = it.size || NAME, sSz = it.stateSize || STATE;
       let lim = it.area || vb;
       if (lim && vb && it.area) lim = { x0: Math.max(lim.x0, vb.x0), y0: Math.max(lim.y0, vb.y0), x1: Math.min(lim.x1, vb.x1), y1: Math.min(lim.y1, vb.y1) };
-      // Corre el texto a un lado para que no se salga del límite (solo horizontal)
-      const fit = (dx, dy, text, size) => {
-        let b = textBox(it.x + dx, it.y + dy, text, size);
-        if (lim) {
-          if (b.x1 > lim.x1 - EDGE) dx -= b.x1 - (lim.x1 - EDGE);
-          b = textBox(it.x + dx, it.y + dy, text, size);
-          if (b.x0 < lim.x0 + EDGE) dx += lim.x0 + EDGE - b.x0;
-          b = textBox(it.x + dx, it.y + dy, text, size);
-        }
-        return { dx: Math.round(dx * 100) / 100, dy, box: b };
-      };
       const inside = (b) => !lim || (b.x0 >= lim.x0 + EDGE - 1e-9 && b.x1 <= lim.x1 - EDGE + 1e-9 && b.y0 >= lim.y0 + EDGE - 1e-9 && b.y1 <= lim.y1 - EDGE + 1e-9);
-      // Ningún punto, ni siquiera el propio (al correr un texto hacia adentro puede caerle encima)
-      const free = (b, extra) => inside(b) && !placed.some((p) => hitBox(b, p)) && !dots.some((d) => hitBox(b, d)) && !fixed.some((f) => hitBox(b, f)) && !(extra || []).some((e) => hitBox(b, e));
+      const own = { x0: it.x - VIS - OWN, x1: it.x + VIS + OWN, y0: it.y - VIS - OWN, y1: it.y + VIS + OWN };
+      const free = (b) => inside(b) && !hitBox(b, own) && !placed.some((p) => hitBox(b, p)) && !lamps.some((d, j) => j !== i && hitBox(b, grow(d, BREATH))) && !fixed.some((f) => hitBox(b, f));
+      // Corre un grupo de cajas a lo ancho (mismo dx para todas) para que quepan en su habitación
+      const shift = (boxes) => {
+        if (!lim) return 0;
+        const x0 = Math.min(...boxes.map((b) => b.x0)), x1 = Math.max(...boxes.map((b) => b.x1));
+        let dx = 0;
+        if (x1 > lim.x1 - EDGE) dx = lim.x1 - EDGE - x1;
+        if (x0 + dx < lim.x0 + EDGE) dx = lim.x0 + EDGE - x0;
+        return dx;
+      };
+      const mv = (b, dx) => ({ x0: b.x0 + dx, x1: b.x1 + dx, y0: b.y0, y1: b.y1 });
       const name = it.text ? String(it.text) : "", state = it.state ? String(it.state) : "";
-      const sW = textWidth(state, STATE) / 2 + 0.2;
+      const variants = name ? [[name]].concat(splitName(name) && textWidth(name, nSz) > 9 ? [splitName(name)] : []) : [];
+      // Posiciones de un bloque: nombre (n líneas) y opcionalmente el estado debajo de él
+      const nameH = (lines) => (lines.length - 1) * nSz * LH;
+      const belowY = VIS + OWN + nSz * 0.85;                 // línea base del nombre bajo el punto
+      const stBelowAlone = VIS + OWN + sSz * 0.85;           // estado solo, bajo el punto
+      const stAboveAlone = -(VIS + OWN + sSz * 0.25);        // estado solo, sobre el punto
+      const stH = (sl) => (sl.length - 1) * sSz * LH;
+      const tryBlock = (lines, side, sl) => {
+        let ny, sy = null;
+        if (side === "below") { ny = belowY; if (state) sy = ny + nameH(lines) + nSz * 0.25 + 0.3 + sSz * 0.85; }
+        else {
+          if (state) { sy = stAboveAlone - stH(sl); ny = sy - sSz * 0.85 - 0.3 - nSz * 0.25 - nameH(lines); }
+          else ny = -(VIS + OWN + nSz * 0.25) - nameH(lines);
+        }
+        const nb = textBox(it.x, it.y + ny, lines, nSz);
+        const sb = state ? textBox(it.x, it.y + sy, sl, sSz, true) : null;
+        const dx = shift(sb ? [nb, sb] : [nb]);
+        const n2 = mv(nb, dx), s2 = sb && mv(sb, dx);
+        if (!free(n2) || (s2 && (!free(s2) || hitBox(n2, s2)))) return null;
+        return { pos: side, dx, dy: ny, lines, state: s2 ? { dx, dy: sy, lines: sl, box: s2 } : null, boxes: s2 ? [n2, s2] : [n2] };
+      };
+      const tryState = (dy, sx, sl) => {
+        const sb = textBox(it.x + (sx || 0), it.y + dy, sl, sSz, true);
+        const dx = (sx || 0) + shift([sb]);
+        const b = mv(sb, dx - (sx || 0));
+        return free(b) ? { dx, dy, lines: sl, box: b } : null;
+      };
+      const stLines = state ? [[state]].concat(splitName(state) ? [splitName(state)] : []) : [];
       let res = null;
-      if (state) {
-        // Combinaciones nombre + estado, en orden de preferencia
-        const combos = [
-          ["below", below, below + 2.2], ["above", -above, below], ["above", -above - 2.1, -above],
-          ["hidden", null, below], ["hidden", null, -above], ["hidden", null, 0.5, 3.9 + sW], ["hidden", null, 0.5, -3.9 - sW],
-          // Debajo o arriba, corrido a un lado (sigue pegado a su punto)
-          ["hidden", null, below, sW], ["hidden", null, below, -sW], ["hidden", null, -above, sW], ["hidden", null, -above, -sW],
-        ];
-        for (const [pos, ny, sy, sx] of combos) {
-          if (pos !== "hidden" && !name) continue;
-          const st = fit(sx || 0, sy, state, STATE);
-          if (!free(st.box)) continue;
-          if (pos === "hidden") { res = { pos: name ? "hidden" : "none", dx: 0, dy: below, state: st }; break; }
-          const nm = fit(0, ny, name, NAME);
-          if (!free(nm.box, [st.box])) continue;
-          res = { pos, dx: nm.dx, dy: ny, state: st, nameBox: nm.box };
-          break;
+      // 1) Bloque completo (nombre en una o dos líneas + estado), debajo y si no arriba
+      for (const side of ["below", "above"]) {
+        for (const sl of state ? stLines : [null]) {
+          for (const lines of variants) { res = tryBlock(lines, side, sl); if (res) break; }
+          if (res) break;
         }
+        if (res) break;
+      }
+      // 2) Con estado y sin lugar para el bloque: solo el estado, pegado a su punto
+      if (!res && state) {
+        // Pegado a su punto: debajo o arriba (en una o dos líneas), corrido a un lado, y al final al costado
+        const spots = [];
+        for (const sl of stLines) {
+          const sW = Math.max(...sl.map((l) => textWidth(l, sSz, true))) / 2 + 0.2;
+          spots.push([stBelowAlone, 0, sl], [stAboveAlone - stH(sl), 0, sl]);
+        }
+        for (const sl of stLines) {
+          const sW = Math.max(...sl.map((l) => textWidth(l, sSz, true))) / 2 + 0.2;
+          spots.push([stBelowAlone, sW * 0.6, sl], [stBelowAlone, -sW * 0.6, sl], [stAboveAlone - stH(sl), sW * 0.6, sl], [stAboveAlone - stH(sl), -sW * 0.6, sl]);
+        }
+        for (const sl of stLines.slice().reverse()) {
+          const sW = Math.max(...sl.map((l) => textWidth(l, sSz, true))) / 2 + 0.2;
+          spots.push([0.55 * sSz - stH(sl) / 2, VIS + OWN + sW, sl], [0.55 * sSz - stH(sl) / 2, -(VIS + OWN + sW), sl]);
+        }
+        for (const [dy, sx, sl] of spots) { const st = tryState(dy, sx, sl); if (st) { res = { pos: name ? "hidden" : "none", dx: 0, dy: belowY, lines: variants[0] || [], state: st, boxes: [st.box] }; break; } }
         if (!res) {
-          // Nada libre: el estado igual se ve, donde menos choca
+          // Nada libre: igual se ve, donde menos choca
           let best = null;
-          for (const [sy, sx] of [[below, 0], [-above, 0], [0.5, 3.9 + sW], [0.5, -3.9 - sW]]) {
-            const st = fit(sx, sy, state, STATE);
-            const cost = [...placed, ...fixed, ...dots].reduce((a, b) => a + overlap(st.box, b), 0);
-            if (!best || cost < best.cost - 1e-9) best = { cost, st };
+          for (const [dy, sx, sl] of spots) {
+            const sb = textBox(it.x + sx, it.y + dy, sl, sSz, true), dx = sx + shift([sb]), b = mv(sb, dx - sx);
+            // Encima de otro texto pesa mucho más que rozar una figura
+            const cost = placed.reduce((a, c) => a + 10 * overlap(b, c), 0) + [...fixed, ...lamps.filter((_, j) => j !== i).map((d) => grow(d, BREATH)), own].reduce((a, c) => a + overlap(b, c), 0) + (inside(b) ? 0 : 50);
+            if (!best || cost < best.cost - 1e-9) best = { cost, st: { dx, dy, lines: sl, box: b } };
           }
-          res = { pos: name ? "hidden" : "none", dx: 0, dy: below, state: best.st };
+          res = { pos: name ? "hidden" : "none", dx: 0, dy: belowY, lines: variants[0] || [], state: best.st, boxes: [best.st.box] };
         }
-      } else if (name) {
-        for (const [pos, ny] of [["below", below], ["above", -above]]) {
-          const nm = fit(0, ny, name, NAME);
-          if (free(nm.box)) { res = { pos, dx: nm.dx, dy: ny, state: null, nameBox: nm.box }; break; }
-        }
-        if (!res) res = { pos: "hidden", dx: 0, dy: below, state: null };
-      } else res = { pos: "none", dx: 0, dy: below, state: null };
-      if (res.nameBox) placed.push(res.nameBox);
-      if (res.state) placed.push(res.state.box);
-      out.set(it.id, { pos: res.pos, dx: res.dx, dy: res.dy, state: res.state ? { dx: res.state.dx, dy: res.state.dy } : null });
+      }
+      if (!res) res = { pos: name ? "hidden" : "none", dx: 0, dy: belowY, lines: variants[0] || [], state: null, boxes: [] };
+      for (const b of res.boxes) placed.push(grow(b, BREATH));
+      out.set(it.id, { pos: res.pos, dx: Math.round(res.dx * 100) / 100, dy: Math.round(res.dy * 100) / 100, lines: res.lines,
+        state: res.state ? { dx: Math.round(res.state.dx * 100) / 100, dy: Math.round(res.state.dy * 100) / 100, lines: res.state.lines } : null });
     }
     return out;
+  }
+  // Nombre para mostrar en el plano (no cambia el guardado): a un enchufe no se le repite
+  // «Enchufe», porque el color y la forma ya lo dicen («Enchufe de la lámpara» → «Lámpara»)
+  function plainName(name, isPlug) {
+    let n = String(name || "").trim();
+    if (isPlug) {
+      const m = n.match(/^enchufe(?:\s+(?:de\s+la|del|de|la|el))?\s+(.+)$/i);
+      if (m) n = m[1].charAt(0).toUpperCase() + m[1].slice(1);
+    }
+    return n;
   }
   // Versión corta (solo dónde va el nombre): Map id → below|above|hidden|none
   function labelPlan(items, opts) {
@@ -186,6 +248,19 @@
     return out;
   }
 
+  // Resumen al lado del plano: solo si el plano (alto, o en forma de L) deja una franja lateral
+  // libre de al menos minW sin achicar el dibujo. stage = { w, h } en px; vb = viewBox.
+  // Devuelve { show, width, drawnW } (px). El dibujo conserva su tamaño: escala = alto / vb.h.
+  function sidePanel(stage, vb, opts) {
+    const o = opts || {}, minW = o.minW || 220, maxW = o.maxW || 320, gap = o.gap || 16;
+    const W = Math.max(0, stage && stage.w || 0), H = Math.max(0, stage && stage.h || 0);
+    if (!W || !H || !vb || !(vb.w > 0) || !(vb.h > 0)) return { show: false, width: 0, drawnW: W };
+    const scale = Math.min(W / vb.w, H / vb.h), drawnW = vb.w * scale;
+    const free = W - drawnW;
+    if (free < minW + gap) return { show: false, width: 0, drawnW };
+    return { show: true, width: Math.round(Math.min(maxW, free - gap)), drawnW: Math.round(drawnW) };
+  }
+
   // Distancia mínima entre centros (para medir y para tests)
   function minDistance(points) {
     let d = Infinity;
@@ -193,5 +268,5 @@
     return d;
   }
 
-  return { LAMP, PAD, NAME, STATE, viewBox, viewBoxAttr, textWidth, textBox, roomChrome, autoLayout, labelLayout, labelPlan, roomArea, roomObstacles, minDistance };
+  return { LAMP, PAD, NAME, STATE, VIS, BREATH, EDGE, viewBox, viewBoxAttr, textWidth, textBox, splitName, plainName, roomChrome, autoLayout, labelLayout, labelPlan, roomArea, roomObstacles, sidePanel, minDistance };
 });

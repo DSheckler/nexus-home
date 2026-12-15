@@ -84,13 +84,22 @@ Luces, Sensor, invitados) en una fila compacta abajo. El plano ocupa todo el res
 - **Ubicación automática** (luces sin marca con el nombre exacto de una habitación): grilla con la mayor
   separación posible, bajo el nombre y lejos del candado. Las marcas manuales nunca se mueven.
 - **Candado** arriba a la derecha; en una habitación angosta, abajo, para no tapar el nombre.
-- **Etiquetas** (`labelLayout`, 1.41.2): el nombre y el texto de estado («Sin conexión»,
-  «Comprobando…») se calculan juntos y evitan puntos (incluido el propio), otras etiquetas, nombres
-  y candados de habitación, y los bordes de su habitación y del dibujo. Orden: nombre debajo y estado
-  bajo él; nombre arriba y estado debajo; ambos arriba; o solo el estado (debajo, arriba, al lado o
-  corrido a un lado). Un nombre que se saldría se corre hacia adentro; si no cabe en ninguna parte se
-  oculta (se ve al enfocar y al ubicar). El estado nunca se oculta: si no hay lugar libre, va donde
-  menos choca. Determinista. El Plano de respaldo usa el mismo recorte y la misma regla.
+- **Etiquetas** (`labelLayout`, 1.41.3): el nombre (2,0) y el texto de estado (1,7, «Sin conexión» o
+  «Comprobando…») se calculan juntos con un respiro mínimo (`BREATH` 0,8 ≈ 6 px en la tablet) con otros
+  textos, con lo visible de otras luces (halo, anillo rojo, insignia), con nombres y candados de
+  habitación y con los bordes. Se prefiere el bloque «nombre y debajo el estado», del mismo lado del
+  punto. En una habitación densa gana el estado: «Sin conexión» va pegado a su luz (en una o dos
+  líneas) y el número corto se oculta hasta enfocar o ubicar. Los aparatos con estado se ubican
+  primero. Un nombre largo se parte en dos líneas o se corre hacia adentro; a los enchufes no se les
+  repite «Enchufe» (solo en el plano; el nombre guardado no cambia). Determinista. El Plano de
+  respaldo usa la misma regla.
+- **Peso visual**: punto 1,9, halo 3,1 y anillo rojo 2,7 (antes 2,2 · 3,7 · 3,2); la zona de toque
+  invisible sigue en 5,5.
+- **Resumen lateral** (`sidePanel`): si el plano es alto o en L y deja una franja libre de al menos
+  ~21 rem, a la izquierda aparece un resumen: «X conectados · Y sin conexión», los aparatos sin
+  conexión por habitación y una leyenda. El dibujo conserva su tamaño. Tocar un aparato abre el mismo
+  aviso con «Reintentar» que tocarlo en el plano: no manda órdenes ni se salta candados. No aparece
+  al ubicar luces ni cuando el plano llena la hoja.
 
 
 

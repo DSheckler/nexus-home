@@ -77,10 +77,8 @@ test("etiquetas: sin vecinos van debajo; dos aparatos juntos alternan arriba/aba
   // Fila apretada: ninguna etiqueta visible choca con otra
   const items = Array.from({ length: 6 }, (_, i) => ({ id: "l" + i, x: 10 + i * 2.5, y: 20, text: "Luz " + (i + 1) }));
   const where = G.labelPlan(items);
-  const boxes = items.filter((it) => ["below", "above"].includes(where.get(it.id))).map((it) => {
-    const w = G.textWidth(it.text, 1.8) + 0.4, dy = where.get(it.id) === "below" ? 6.4 : -4.1;
-    return { x0: it.x - w / 2, x1: it.x + w / 2, y0: it.y + dy - 1.6, y1: it.y + dy + 0.4 };
-  });
+  const lay = G.labelLayout(items);
+  const boxes = items.filter((it) => ["below", "above"].includes(where.get(it.id))).map((it) => G.textBox(it.x + lay.get(it.id).dx, it.y + lay.get(it.id).dy, lay.get(it.id).lines, G.NAME));
   for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
     const a = boxes[i], b = boxes[j];
     assert.ok(!(a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1), "etiquetas encimadas");
@@ -103,13 +101,13 @@ const boxesOf = (items, lay) => {
   const out = [];
   for (const it of items) {
     const v = lay.get(it.id);
-    if (it.text && (v.pos === "below" || v.pos === "above")) out.push({ id: it.id, kind: "name", b: G.textBox(it.x + v.dx, it.y + v.dy, it.text, G.NAME) });
-    if (it.state) { assert.ok(v.state, `${it.id}: el estado nunca se oculta`); out.push({ id: it.id, kind: "state", b: G.textBox(it.x + v.state.dx, it.y + v.state.dy, it.state, G.STATE) }); }
+    if (it.text && (v.pos === "below" || v.pos === "above")) out.push({ id: it.id, kind: "name", b: G.textBox(it.x + v.dx, it.y + v.dy, v.lines, G.NAME) });
+    if (it.state) { assert.ok(v.state, `${it.id}: el estado nunca se oculta`); out.push({ id: it.id, kind: "state", b: G.textBox(it.x + v.state.dx, it.y + v.state.dy, v.state.lines, G.STATE, true) }); }
   }
   return out;
 };
 const hits = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
-const dotBox = (it) => ({ x0: it.x - 2.2, x1: it.x + 2.2, y0: it.y - 2.2, y1: it.y + 2.2 });
+const dotBox = (it) => ({ x0: it.x - G.VIS, x1: it.x + G.VIS, y0: it.y - G.VIS, y1: it.y + G.VIS }); // halo, anillo e insignia
 const inRoom = (b, r) => b.x0 >= r.x && b.x1 <= r.x + r.w && b.y0 >= r.y && b.y1 <= r.y + r.h;
 
 // Plano alto tipo 100×90: Cocina con tres luces sin conexión en diagonal, la última cerca del
@@ -142,7 +140,7 @@ test("etiquetas: nombre largo cerca del borde se corre hacia adentro o se oculta
   const lay = G.labelLayout(items, { obstacles: G.roomObstacles(ROOMS) });
   const v = lay.get("e");
   assert.notEqual(v.pos, "hidden", "cabe corrido hacia adentro");
-  const b = G.textBox(66 + v.dx, 75 + v.dy, items[0].text, G.NAME);
+  const b = G.textBox(66 + v.dx, 75 + v.dy, v.lines, G.NAME);
   assert.ok(inRoom(b, salon), JSON.stringify(b));
   assert.ok(v.dx > 0, "se corrió hacia adentro (a la derecha)");
   // Más largo que la habitación: oculto, no afuera
@@ -193,4 +191,101 @@ test("etiquetas: al correr un texto hacia adentro nunca queda sobre su propio pu
     for (const other of items) assert.ok(!hits(b, dotBox(other)), `${id} ${kind} toca el punto de ${other.id}`);
     assert.ok(inRoom(b, r), `${id} ${kind} fuera`);
   }
+});
+
+// ── 1.41.3: respiro, bloque nombre+estado, nombres largos, enchufes y resumen lateral ──────────
+const gapOf = (a, b) => Math.max(a.x0 - b.x1, b.x0 - a.x1, a.y0 - b.y1, b.y0 - a.y1);
+const denseKitchen = () => [
+  { id: "c1", x: 45, y: 11, text: "1", state: "Sin conexión", area: G.roomArea(cocina) },
+  { id: "c2", x: 51, y: 17, text: "2", state: "Sin conexión", area: G.roomArea(cocina) },
+  { id: "c3", x: 57, y: 27, text: "3", state: "Sin conexión", area: G.roomArea(cocina) },
+  { id: "h", x: 59, y: 9, text: "Hervidor", area: G.roomArea(cocina) },
+  { id: "t", x: 39, y: 23, text: "Termo", area: G.roomArea(cocina) },
+];
+
+test("respiro: entre textos, y entre texto y halo/anillo/insignia ajenos, queda al menos BREATH", () => {
+  const items = denseKitchen();
+  const lay = G.labelLayout(items, { obstacles: G.roomObstacles(ROOMS) });
+  const boxes = boxesOf(items, lay);
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    if (boxes[i].id === boxes[j].id) continue; // nombre y estado de la misma luz van juntos a propósito
+    assert.ok(gapOf(boxes[i].b, boxes[j].b) >= G.BREATH - 1e-6, `${boxes[i].id}/${boxes[j].id}: ${gapOf(boxes[i].b, boxes[j].b)}`);
+  }
+  for (const { id, b } of boxes) for (const o of items) if (o.id !== id) assert.ok(gapOf(b, dotBox(o)) >= G.BREATH - 1e-6, `${id} cerca de ${o.id}`);
+  for (const { id, b } of boxes) for (const t of G.roomObstacles(ROOMS)) assert.ok(gapOf(b, t) >= G.BREATH - 1e-6, `${id} cerca de título/candado`);
+  for (const { id, b } of boxes) assert.ok(b.x0 >= cocina.x + G.EDGE - 1e-6 && b.x1 <= cocina.x + cocina.w - G.EDGE + 1e-6 && b.y1 <= cocina.y + cocina.h - G.EDGE + 1e-6, `${id} pegado al borde`);
+});
+
+test("texto contra su propio aparato: cerca (asociado) pero sin tocar el halo/anillo/insignia", () => {
+  const items = denseKitchen();
+  const lay = G.labelLayout(items, { obstacles: G.roomObstacles(ROOMS) });
+  for (const { id, b } of boxesOf(items, lay)) {
+    const it = items.find((x) => x.id === id), g = gapOf(b, dotBox(it));
+    assert.ok(g >= 0.5 && g <= 4, `${id}: separación con su aparato ${g}`);
+  }
+});
+
+test("bloque: con espacio, nombre y «Sin conexión» van juntos del mismo lado (estado bajo el nombre)", () => {
+  const r = room("Pieza", 0, 0, 40, 30);
+  const lay = G.labelLayout([{ id: "a", x: 20, y: 10, text: "Lámpara", state: "Sin conexión", area: G.roomArea(r) }]);
+  const v = lay.get("a");
+  assert.equal(v.pos, "below");
+  assert.ok(v.state.dy > v.dy, "el estado queda debajo del nombre");
+  assert.equal(v.state.dx, v.dx, "alineados");
+  assert.ok(v.state.dy - v.dy < G.NAME * 2.2, "pegados como bloque");
+});
+
+test("bloque: sin espacio para el bloque, gana el estado (el número corto se oculta) y queda junto a su luz", () => {
+  const items = denseKitchen();
+  const lay = G.labelLayout(items, { obstacles: G.roomObstacles(ROOMS) });
+  for (const it of items.filter((x) => x.state)) {
+    const v = lay.get(it.id), sb = G.textBox(it.x + v.state.dx, it.y + v.state.dy, v.state.lines, G.STATE, true);
+    const c = { x: (sb.x0 + sb.x1) / 2, y: (sb.y0 + sb.y1) / 2 };
+    const nearest = items.slice().sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y))[0];
+    assert.equal(nearest.id, it.id, `«Sin conexión» de ${it.id} parece de ${nearest.id}`);
+  }
+});
+
+test("nombres largos: se parten en dos líneas parejas cuando así caben, con la caja de las dos líneas", () => {
+  assert.deepEqual(G.splitName("Lámpara y estante"), ["Lámpara", "y estante"]);
+  assert.equal(G.splitName("Termo"), null);
+  const r = room("Angosta", 0, 0, 16, 30);
+  const lay = G.labelLayout([{ id: "x", x: 8, y: 8, text: "Lámpara y estante", area: G.roomArea(r) }]);
+  const v = lay.get("x");
+  assert.equal(v.lines.length, 2, "una línea no cabe en 16 de ancho");
+  const b = G.textBox(8 + v.dx, 8 + v.dy, v.lines, G.NAME);
+  assert.ok(b.y1 - b.y0 > G.NAME * 1.9, "reserva el alto de las dos líneas");
+  assert.ok(inRoom(b, r));
+  // Si cabe en una línea, una línea
+  assert.equal(G.labelLayout([{ id: "y", x: 30, y: 8, text: "Lámpara y estante" }]).get("y").lines.length, 1);
+});
+
+test("enchufes: el plano no repite «Enchufe» (solo presentación)", () => {
+  assert.equal(G.plainName("Enchufe lámpara y estante", true), "Lámpara y estante");
+  assert.equal(G.plainName("Enchufe de la cocina", true), "Cocina");
+  assert.equal(G.plainName("enchufe del patio", true), "Patio");
+  assert.equal(G.plainName("Termo", true), "Termo");
+  assert.equal(G.plainName("Enchufe", true), "Enchufe", "si no queda nada, se deja igual");
+  assert.equal(G.plainName("Enchufe lámpara", false), "Enchufe lámpara", "a una luz no se le cambia");
+  const saved = { name: "Enchufe lámpara y estante" };
+  G.plainName(saved.name, true);
+  assert.equal(saved.name, "Enchufe lámpara y estante", "el nombre guardado no cambia");
+});
+
+test("resumen lateral: solo cuando un plano alto/en L deja franja libre, sin achicar el dibujo", () => {
+  // Tablet real ≈ 1320×606 px de escenario: plano alto 92×85 → sobra a los lados
+  const tall = G.sidePanel({ w: 1320, h: 606 }, { w: 92.4, h: 84.8 });
+  assert.equal(tall.show, true);
+  assert.ok(tall.width >= 210 && tall.width <= 320);
+  assert.ok(1320 - tall.width - 16 >= tall.drawnW, "el plano conserva su tamaño");
+  // Plano que llena la hoja (proporción del escenario): sin resumen
+  assert.equal(G.sidePanel({ w: 1170, h: 680 }, { w: 100.4, h: 61.5 }).show, false);
+  // Sin medidas: nada
+  assert.equal(G.sidePanel({ w: 0, h: 0 }, { w: 10, h: 10 }).show, false);
+});
+
+test("tamaños sincronizados: CSS de nombre y estado = constantes de plangeom", () => {
+  const css = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "css", "app.css"), "utf8");
+  assert.match(css, new RegExp(`\\.plan \\.lamp-name \\{[^}]*font-size: ${G.NAME}px`));
+  assert.match(css, new RegExp(`\\.plan \\.lamp-state \\{[^}]*font-size: ${G.STATE}px`));
 });
