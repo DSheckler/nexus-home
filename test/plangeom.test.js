@@ -362,3 +362,46 @@ test("forma real: con rows:false solo se agrega el pasillo, nunca se reordenan l
   const by = (n, pl) => pl.rooms.find((r) => r.name === n);
   assert.ok(by("Cocina", a.plan).y + by("Cocina", a.plan).h < by("Living", a.plan).y, "el living sigue debajo");
 });
+
+// ── 1.41.6: baldosas iguales que llenan el espacio ─────────────────────────────────────────────
+const FOUR = () => ({ width: 100, height: 90, rooms: [
+  room("Pieza A", 1, 1, 30, 32), room("Cocina", 32, 1, 34, 32), room("Pieza B", 67, 1, 24, 32), room("Living", 62, 35, 29, 47),
+], marks: { a: { x: 10, y: 20 }, c: { x: 45, y: 11 }, b: { x: 75, y: 10 }, l: { x: 75, y: 60 } } });
+
+test("baldosas: 4 habitaciones → 2×2 iguales que llenan el espacio, con pasillo", () => {
+  const g = G.grid(FOUR(), 1.48);
+  assert.equal(g.cols, 2); assert.equal(g.rows, 2);
+  const rs = g.plan.rooms;
+  for (const r of rs) { assert.equal(r.w, rs[0].w); assert.equal(r.h, rs[0].h); }
+  assert.ok(roomsGap(rs) >= G.ROOM_GAP - 1e-6);
+  // Llenan: ancho y alto usados casi completos
+  const x1 = Math.max(...rs.map((r) => r.x + r.w)), y1 = Math.max(...rs.map((r) => r.y + r.h));
+  assert.ok(Math.abs(g.plan.width - x1 - G.ROOM_GAP) < 0.05 && Math.abs(g.plan.height - y1 - G.ROOM_GAP) < 0.05);
+  assert.ok(Math.abs(g.plan.width / g.plan.height - 1.48) < 0.01, "toma la forma del espacio disponible");
+});
+
+test("baldosas: orden de lectura de la casa y cada aparato dentro de su habitación", () => {
+  const p = FOUR(), g = G.grid(p, 1.48);
+  assert.deepEqual(g.plan.rooms.map((r) => r.name), ["Pieza A", "Cocina", "Pieza B", "Living"]);
+  const tileOf = (q) => g.plan.rooms.find((r) => q.x > r.x && q.x < r.x + r.w && q.y > r.y && q.y < r.y + r.h);
+  const want = { a: "Pieza A", c: "Cocina", b: "Pieza B", l: "Living" };
+  for (const [k, q] of Object.entries(p.marks)) {
+    const t = tileOf(g.point(q));
+    assert.equal(t && t.name, want[k], k);
+    assert.ok(g.point(q).y >= t.y + 7 - 1e-6, `${k}: deja lugar al nombre y candado`);
+  }
+});
+
+test("baldosas: espacio angosto o alto elige otra grilla; impar centra la última fila; lo guardado no cambia", () => {
+  const p = FOUR(), saved = JSON.stringify(p);
+  const tall = G.grid(p, 0.5);
+  assert.ok(tall.rows >= tall.cols, "en un espacio alto, más filas");
+  const three = G.grid({ rooms: p.rooms.slice(0, 3) }, 1.48);
+  assert.ok(three.plan.rooms.length === 3);
+  if (three.rows > 1) {
+    const last = three.plan.rooms[2], W = three.plan.width;
+    assert.ok(Math.abs(last.x + last.w / 2 - W / 2) < 0.05, "última fila centrada");
+  }
+  assert.equal(JSON.stringify(p), saved);
+  assert.equal(G.grid({ rooms: [] }, 1.5), null);
+});

@@ -95,11 +95,16 @@ Luces, Sensor, invitados) en una fila compacta abajo. El plano ocupa todo el res
   respaldo usa la misma regla.
 - **Peso visual**: punto 1,9, halo 3,1 y anillo rojo 2,7 (antes 2,2 · 3,7 · 3,2); la zona de toque
   invisible sigue en 5,5.
-- **Habitaciones al mirar** (1.41.5): solo se dibujan las habitaciones que tienen algún aparato
-  (`withDevices`); un recibidor o baño vacío no ocupa espacio. Se conserva la forma real de la casa y
-  entre habitaciones queda un pasillo (`arrange` con `rows: false`, 2,4). Es solo presentación: al
-  ubicar luces se ven todas y lo guardado (habitaciones, `plan.marks`) no cambia. El Plano de respaldo
-  hace lo mismo. (La 1.41.4 ponía las filas lado a lado; se descartó porque quitaba el resumen.)
+- **Habitaciones al mirar** (1.41.6): solo se dibujan las habitaciones con algún aparato
+  (`withDevices`) y cada una ocupa una baldosa igual (`grid`): juntas llenan todo el espacio a la
+  derecha del resumen (4 habitaciones → 2×2), en el orden de lectura de la casa y con un pasillo entre
+  ellas. Cada aparato conserva su posición relativa dentro de su habitación. Si el espacio cambia de
+  forma, se reparten de nuevo. Es solo presentación: al ubicar luces se ve el plano real y lo guardado
+  (habitaciones, `plan.marks`) no cambia. El Plano de respaldo usa las mismas baldosas.
+- **Renombrar habitaciones** (1.41.6): en «Ubicar luces» → «Nombres». Cada nombre es obligatorio,
+  único y de hasta 24 letras. Se guarda solo el nombre de la habitación; las luces con nombre
+  automático («Cocina 1») pasan a llamarse como la habitación nueva. Una luz sin conexión conserva su
+  nombre (se avisa) y puede renombrarse después. El candado de esa habitación sigue al nombre nuevo.
 - **Resumen lateral** (`sidePanel`): si el plano es alto o en L y deja una franja libre de al menos
   ~21 rem, a la izquierda aparece un resumen: «X conectados · Y sin conexión», los aparatos sin
   conexión por habitación y una leyenda. El dibujo conserva su tamaño. Tocar un aparato abre el mismo

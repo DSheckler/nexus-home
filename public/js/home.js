@@ -1044,16 +1044,16 @@
   // Sus reglas de control no cambian aquí (todavía sin candado; ver docs/plano-vivo.md).
   function floorPlan(plan, devices) {
     const W = plan.width || 100, H = plan.height || 60, G = window.NexusPlanGeom;
-    // Misma presentación que la tablet: solo habitaciones con aparatos y separadas por un pasillo
+    // Misma presentación que la tablet: las habitaciones con aparatos en baldosas iguales
     // (lo guardado no cambia)
     const devKeys = new Set(devices.map((d) => d.key));
     const usedPts = Object.entries(plan.marks || {}).filter(([k]) => devKeys.has(k)).map(([, p]) => p);
-    const A = G && G.arrange ? G.arrange(G.withDevices(plan, usedPts), 1, { rows: false }) : null;
+    const A = G && G.grid ? G.grid(G.withDevices(plan, usedPts), 1.6) : null;
     const P = A ? A.plan : plan, at0 = (p) => (A ? A.point(p) : p);
     const marks = Object.fromEntries(Object.entries(plan.marks || {}).map(([k, p]) => [k, at0(p)]));
     const known = new Set(devices.map((d) => d.key));
     const pts = Object.entries(marks).filter(([k]) => known.has(k)).map(([, p]) => p);
-    const vb = G ? G.viewBox(P, pts) : null;
+    const vb = A ? { x: 0, y: 0, w: P.width, h: P.height } : G ? G.viewBox(P, pts) : null;
     const svg = svgEl("svg", { viewBox: G ? G.viewBoxAttr(vb) : `0 0 ${W} ${H}`, preserveAspectRatio: "xMidYMid meet", class: "plan", role: "img", "aria-label": "Plano de la casa" });
     for (const r of P.rooms) {
       svg.append(svgEl("rect", { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.8, class: "room" }));

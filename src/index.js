@@ -28,7 +28,7 @@ export { HomeHub } from "./hub.js";
 
 // Cambiar en cada publicación: la tablet se recarga sola al detectarlo, y todos los JS/CSS del
 // panel se piden con ?v=VERSION (src/assets.js), así nunca se mezclan archivos de dos versiones.
-const VERSION = "1.41.5";
+const VERSION = "1.41.6";
 
 // Todo lo de la casa en una sola petición para el panel
 // Orden de luces validada (lightCmd) y a qué aparatos va (resolveTargets): src/lightstate.js

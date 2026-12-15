@@ -42,19 +42,24 @@
   // Nombre puesto por NEXUS (vacío o de una habitación): se puede renumerar; uno propio («Lámpara de pie») no se toca
   const isAuto = (name) => !name || ((plan && plan.rooms) || []).some((r) => fold(r.name) === fold(name) || fold(r.name) === fold(baseName(name)));
   // Numera las ampolletas de cada habitación según su posición (de arriba abajo, de izquierda a derecha)
-  async function renumber(rooms) {
+  // also: ids que cuentan como nombre automático aunque ya no lo parezcan (al renombrar una habitación,
+  // «Cocina 1» pasa a llamarse como la habitación nueva)
+  async function renumber(rooms, also) {
     if (!plan) return;
     const list = rooms || (plan.rooms || []).map((r) => r.name);
+    let failed = null;
     for (const room of new Set(list.filter(Boolean))) {
-      const mine = lightsOnly().filter((b) => roomOf(b) === room && isAuto(b.name));
+      const mine = lightsOnly().filter((b) => roomOf(b) === room && (isAuto(b.name) || (also && also.has(b.id))));
       const at = (b) => (plan.marks || {})[b.id] || { x: 999, y: 999 };
       mine.sort((a, b) => at(a).y - at(b).y || at(a).x - at(b).x);
       const letters = /\d$/.test(room);
       for (let i = 0; i < mine.length; i++) {
         const want = mine.length === 1 ? room : room + " " + (letters ? String.fromCharCode(65 + i) : i + 1);
-        if (mine[i].name !== want) await rename(mine[i], want);
+        // Una luz sin conexión no se puede renombrar: se sigue con las demás y se avisa al final
+        if (mine[i].name !== want) { try { await rename(mine[i], want); } catch (e) { failed = failed || e; } }
       }
     }
+    if (failed) throw failed;
   }
 
   // Respuesta de la app: done(id, ok, texto)
@@ -670,6 +675,9 @@
     const h = N.h, toolbar = opts && opts.toolbar;
     savePlan(plan);
     let edit = false, holding = false, tempHint = 0, stage = null, trayBox = null;
+    // Ancho/alto del espacio del plano a la derecha del resumen (se mide al dibujar; de entrada, el
+    // de la hoja Casa en la tablet)
+    let gridAspect = 1.48;
     const wrap = h("div", { class: "plan-wrap" });
     const hint = h("p", { class: "sheet-sub plan-hint", "aria-live": "polite" });
     const note = h("div", { class: "plan-note", role: "status", "aria-live": "polite", hidden: true });
@@ -738,7 +746,9 @@
     // Resumen al lado del plano, en la franja que deja libre un plano alto o en L (sin achicarlo):
     // cuántos responden, cuáles no y una leyenda. Tocar un aparato sin conexión abre el mismo aviso
     // con «Reintentar» que tocarlo en el plano: no manda órdenes ni se salta candados.
-    function sideSummary(st, vb, pos, dp) {
+    // grid: el plano en baldosas; el resumen va siempre (tiene su franja) y, si el espacio que queda
+    // cambia de forma, las baldosas se vuelven a repartir.
+    function sideSummary(st, vb, pos, dp, isGrid) {
       const G = window.NexusPlanGeom;
       const side = h("aside", { class: "plan-side", "aria-label": "Resumen de aparatos" });
       const fill = () => {
@@ -764,10 +774,15 @@
       };
       const place = () => {
         const r = st.getBoundingClientRect();
-        const d = G.sidePanel({ w: r.width, h: r.height }, vb, { minW: 210, maxW: 300, gap: 16 });
+        const d = isGrid ? (r.width >= 640 ? { show: true, width: Math.round(Math.min(300, Math.max(210, r.width * 0.22))) } : { show: false, width: 0 })
+          : G.sidePanel({ w: r.width, h: r.height }, vb, { minW: 210, maxW: 300, gap: 16 });
         st.classList.toggle("with-side", d.show);
         st.style.setProperty("--side-w", d.show ? d.width + "px" : "0px");
         if (d.show && !side.isConnected) { fill(); st.prepend(side); } else if (!d.show && side.isConnected) side.remove();
+        if (isGrid && r.width > 50 && r.height > 50) {
+          const a = (r.width - (d.show ? d.width + 16 : 0)) / r.height;
+          if (Math.abs(a - gridAspect) / gridAspect > 0.04) { gridAspect = a; if (st.isConnected) requestAnimationFrame(() => { if (st.isConnected && !edit) draw(); }); }
+        }
       };
       if (window.ResizeObserver) new ResizeObserver(place).observe(st);
       requestAnimationFrame(place);
@@ -776,12 +791,13 @@
     function draw() {
       const G = window.NexusPlanGeom;
       const { pos: realPos, tray } = layout(plan);
-      // Para mirar: solo habitaciones con aparatos, separadas por un pasillo y con la forma real de
-      // la casa. Al ubicar luces se ve el plano completo para arrastrar con exactitud. Nada se guarda.
-      const arr = edit ? null : G.arrange(G.withDevices(plan, [...realPos.values()]), 1, { rows: false });
+      // Para mirar: las habitaciones con aparatos en baldosas iguales que llenan el espacio a la
+      // derecha del resumen. Al ubicar luces se ve el plano real para arrastrar con exactitud.
+      // Nada de esto se guarda.
+      const arr = edit ? null : G.grid(G.withDevices(plan, [...realPos.values()]), gridAspect);
       const dp = arr ? arr.plan : plan;
       const pos = arr ? new Map([...realPos].map(([id, p]) => [id, arr.point(p)])) : realPos;
-      const vb = G.viewBox(dp, [...pos.values()]);
+      const vb = arr ? { x: 0, y: 0, w: dp.width, h: dp.height } : G.viewBox(dp, [...pos.values()]);
       const svg = sv("svg", { viewBox: G.viewBoxAttr(vb), preserveAspectRatio: "xMidYMid meet", class: "plan" + (edit ? " editing" : ""), role: "group", "aria-label": "Plano de la casa con las luces" });
       // Al ubicar luces el dedo arrastra la luz, no desplaza la hoja (si no, Android cancela el arrastre)
       svg.addEventListener("touchstart", (e) => { if (edit && e.target.closest && e.target.closest(".lamp")) e.preventDefault(); }, { passive: false });
@@ -859,11 +875,51 @@
         return btn;
       })() : null;
       stage = h("div", { class: "plan-stage" }, svg);
-      if (!edit) sideSummary(stage, vb, pos, dp);
+      if (!edit) sideSummary(stage, vb, pos, dp, !!arr);
       trayBox = trayStrip(tray, svg);
-      const tools = [hint, plugLock || "", editBtn];
-      if (toolbar) { toolbar.replaceChildren(...tools); wrap.replaceChildren(note, stage, trayBox || ""); }
-      else wrap.replaceChildren(h("div", { class: "plan-top" }, ...tools), note, stage, trayBox || "");
+      const tools = [hint, plugLock || "", edit ? namesBtn : "", editBtn];
+      const box = edit && namesOpen ? namesForm() : "";
+      if (toolbar) { toolbar.replaceChildren(...tools); wrap.replaceChildren(note, box, stage, trayBox || ""); }
+      else wrap.replaceChildren(h("div", { class: "plan-top" }, ...tools), note, box, stage, trayBox || "");
+    }
+
+    // Renombrar habitaciones (al ubicar luces). Solo cambia el nombre guardado de cada habitación;
+    // las luces con nombre automático («Cocina 1») toman el nombre nuevo. Los candados siguen al nombre.
+    let namesOpen = false;
+    const namesBtn = h("button", { class: "btn ghost", type: "button" }, "Nombres");
+    namesBtn.addEventListener("click", () => { namesOpen = !namesOpen; draw(); });
+    function namesForm() {
+      const rooms = plan.rooms || [];
+      const err = h("p", { class: "names-err", role: "alert" });
+      const inputs = rooms.map((r) => h("input", { type: "text", value: r.name, maxlength: "24", autocomplete: "off", "aria-label": "Nombre de " + r.name }));
+      const ok = h("button", { class: "btn", type: "submit" }, "Guardar nombres");
+      const cancel = h("button", { class: "btn ghost", type: "button" }, "Cancelar");
+      cancel.addEventListener("click", () => { namesOpen = false; draw(); });
+      const form = h("form", { class: "room-names", "aria-label": "Nombres de las habitaciones" },
+        h("div", { class: "names-grid" }, ...rooms.map((r, i) => h("label", {}, h("span", {}, "Habitación " + (i + 1)), inputs[i]))),
+        h("div", { class: "names-actions" }, err, cancel, ok));
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const want = inputs.map((x) => x.value.trim().replace(/\s+/g, " "));
+        if (want.some((v) => !v)) { err.textContent = "Cada habitación necesita un nombre."; return; }
+        if (new Set(want.map(fold)).size !== want.length) { err.textContent = "Dos habitaciones no pueden llamarse igual."; return; }
+        const changes = rooms.map((r, i) => [r.name, want[i]]).filter(([a, b]) => a !== b);
+        if (!changes.length) { namesOpen = false; draw(); return; }
+        // Luces con nombre automático en las habitaciones que cambian (se miran antes de renombrar)
+        const auto = new Set(lightsOnly().filter((b) => changes.some(([old]) => roomOf(b) === old) && isAuto(b.name)).map((b) => b.id));
+        const before = rooms.map((r) => r.name);
+        ok.disabled = true; ok.textContent = "Guardando…";
+        rooms.forEach((r, i) => { r.name = want[i]; });
+        try { await onSave(plan); savePlan(plan); }
+        catch (er) { rooms.forEach((r, i) => { r.name = before[i]; }); ok.disabled = false; ok.textContent = "Guardar nombres"; err.textContent = "No se pudo guardar: " + er.message; return; }
+        namesOpen = false;
+        say("Nombres guardados.");
+        draw();
+        try { await renumber(changes.map(([, n]) => n), auto); }
+        catch { say("Nombres guardados. Algunas luces sin conexión conservan su nombre anterior."); }
+        draw();
+      });
+      return form;
     }
 
     // «Sin ubicar»: franja HTML bajo el plano. En uso normal se tocan como cualquier luz; al ubicar

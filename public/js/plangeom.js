@@ -340,6 +340,52 @@
     return { ...plan, rooms: used };
   }
 
+  // Cuadrícula pareja (1.41.6): para mirar, cada habitación con aparatos ocupa una baldosa igual y
+  // juntas llenan el espacio disponible (aspect = ancho/alto de ese espacio). Se mantiene el orden de
+  // lectura de la casa (de arriba abajo, de izquierda a derecha). Cada aparato conserva su posición
+  // relativa dentro de su habitación. Lo guardado no cambia.
+  // Devuelve { plan, point(p), cols, rows } o null si no hay habitaciones.
+  function grid(plan, aspect, opts) {
+    const o = opts || {}, H = o.height || 72, gap = o.gap != null ? o.gap : ROOM_GAP;
+    const rooms = ((plan && plan.rooms) || []).filter((r) => [r.x, r.y, r.w, r.h].every((v) => Number.isFinite(Number(v))) && r.w > 0 && r.h > 0);
+    if (!rooms.length) return null;
+    const a = Number.isFinite(aspect) && aspect > 0.3 ? Math.min(aspect, 6) : 1.5, W = Math.round(H * a * 10) / 10;
+    const n = rooms.length;
+    let cols = 1, best = -1;
+    for (let c = 1; c <= n; c++) {
+      const rws = Math.ceil(n / c), tw = (W - gap * (c + 1)) / c, th = (H - gap * (rws + 1)) / rws;
+      const empty = c * rws - n, sc = Math.min(tw, th * 1.25) - empty * 2; // baldosas anchas leen mejor
+      if (sc > best + 1e-9) { best = sc; cols = c; }
+    }
+    const rws = Math.ceil(n / cols), tw = (W - gap * (cols + 1)) / cols, th = (H - gap * (rws + 1)) / rws;
+    // Orden de lectura: por filas reales (las que comparten alto), luego de izquierda a derecha
+    const order = rooms.slice().sort((p, q) => {
+      const sameRow = Math.min(p.y + p.h, q.y + q.h) - Math.max(p.y, q.y) > Math.min(p.h, q.h) * 0.5;
+      return sameRow ? p.x - q.x || p.y - q.y : p.y - q.y || p.x - q.x;
+    });
+    const r2 = (v) => Math.round(v * 100) / 100;
+    const tile = new Map();
+    order.forEach((r, i) => {
+      const row = Math.floor(i / cols), inRow = row === rws - 1 ? n - row * cols : cols;
+      const col = i - row * cols, lead = (W - inRow * tw - (inRow - 1) * gap) / 2; // última fila centrada
+      tile.set(r, { ...r, x: r2(lead + col * (tw + gap)), y: r2(gap + row * (th + gap)), w: r2(tw), h: r2(th) });
+    });
+    const point = (p) => {
+      if (!p) return p;
+      let src = null, bd = Infinity;
+      for (const r of rooms) {
+        const dx = Math.max(r.x - p.x, 0, p.x - (r.x + r.w)), dy = Math.max(r.y - p.y, 0, p.y - (r.y + r.h)), d = Math.hypot(dx, dy);
+        if (d < bd - 1e-9) { bd = d; src = r; }
+      }
+      const t = tile.get(src);
+      // Dentro de la baldosa, dejando lugar al nombre y al candado arriba y a los bordes
+      const ix0 = t.x + 4, ix1 = t.x + t.w - 4, iy0 = t.y + 7, iy1 = t.y + t.h - 4;
+      const fx = Math.min(1, Math.max(0, (p.x - src.x) / src.w)), fy = Math.min(1, Math.max(0, (p.y - src.y) / src.h));
+      return { ...p, x: r2(ix0 + fx * (ix1 - ix0)), y: r2(iy0 + fy * (iy1 - iy0)) };
+    };
+    return { plan: { ...plan, width: W, height: H, rooms: (plan.rooms || []).filter((r) => tile.has(r)).map((r) => tile.get(r)) }, point, cols, rows: rws };
+  }
+
   // Resumen al lado del plano: solo si el plano (alto, o en forma de L) deja una franja lateral
   // libre de al menos minW sin achicar el dibujo. stage = { w, h } en px; vb = viewBox.
   // Devuelve { show, width, drawnW } (px). El dibujo conserva su tamaño: escala = alto / vb.h.
@@ -360,5 +406,5 @@
     return d;
   }
 
-  return { LAMP, PAD, NAME, STATE, VIS, BREATH, EDGE, viewBox, viewBoxAttr, textWidth, textBox, splitName, plainName, roomChrome, autoLayout, labelLayout, labelPlan, roomArea, roomObstacles, sidePanel, arrange, withDevices, ROOM_GAP, minDistance };
+  return { LAMP, PAD, NAME, STATE, VIS, BREATH, EDGE, viewBox, viewBoxAttr, textWidth, textBox, splitName, plainName, roomChrome, autoLayout, labelLayout, labelPlan, roomArea, roomObstacles, sidePanel, arrange, withDevices, grid, ROOM_GAP, minDistance };
 });

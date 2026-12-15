@@ -1186,3 +1186,12 @@ body.vacation:not(.night) .vac { color: var(--muted); }
 .plan-side .lg-ok { background: #2fb36b; }
 .plan-side .lg-off { background: #e5484d; }
 .plan-side .side-legend svg { width: 1.6rem; height: 1.6rem; flex: none; }
+
+/* Renombrar habitaciones (al ubicar luces) */
+.room-names { margin: 1rem 0; padding: 1.4rem 1.6rem; border-radius: var(--r-md); background: var(--panel, rgba(255, 255, 255, .06)); display: flex; flex-direction: column; gap: 1.2rem; }
+.room-names .names-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr)); gap: 1rem 1.6rem; }
+.room-names label { display: flex; flex-direction: column; gap: .4rem; font-size: 1.4rem; color: var(--muted); }
+.room-names input { font: inherit; font-size: 1.8rem; color: var(--text); background: transparent; border: .15rem solid var(--line, rgba(128, 128, 128, .5)); border-radius: var(--r-sm, .8rem); padding: .8rem 1.2rem; min-height: 4.4rem; }
+.room-names input:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.room-names .names-actions { display: flex; align-items: center; justify-content: flex-end; gap: 1rem; }
+.room-names .names-err { flex: 1; margin: 0; color: #e5484d; font-size: 1.5rem; }
