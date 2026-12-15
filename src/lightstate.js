@@ -38,3 +38,80 @@ export function mergeCloud(b, x, now) {
   if (x.on !== undefined) { b.on = x.on; b.power = Math.round(x.power || 0); if (x.brightness) b.brightness = x.brightness; if (x.ct) b.ct = x.ct; }
   return b;
 }
+
+// ---------- a qué aparatos va una orden (igual que la tablet y devstate.js) ----------
+const foldS = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+export const MAX_IDS = 40;
+
+// ids explícitos: strings acotados, sin repetir, como mucho MAX_IDS; null si no es una lista
+export function cleanIds(ids) {
+  if (!Array.isArray(ids)) return null;
+  const out = [];
+  for (const x of ids) {
+    if (typeof x !== "string") continue;
+    const id = x.trim().slice(0, 40);
+    if (id && !out.includes(id)) out.push(id);
+    if (out.length >= MAX_IDS) break;
+  }
+  return out;
+}
+
+// «todas» y las habitaciones son solo luces; un enchufe solo por su nombre o con kind "plug"
+export function lightTargets(bulbs, t, kind) {
+  const lights = bulbs.filter((b) => b.kind !== "plug"), plugs = bulbs.filter((b) => b.kind === "plug");
+  const pool = kind === "plug" ? plugs : kind === "light" ? lights : bulbs;
+  if (!t || t === "all" || /^tod/.test(foldS(t))) return kind === "plug" ? [] : lights;
+  const byId = bulbs.filter((b) => b.id === t);
+  if (byId.length) return byId;
+  const f = foldS(t);
+  const byRoom = (kind ? pool : lights).filter((b) => foldS(b.room) === f);
+  if (byRoom.length) return byRoom;
+  let hit = pool.filter((b) => foldS(b.name) === f);
+  if (!hit.length) hit = pool.filter((b) => b.name && (foldS(b.name).includes(f) || f.includes(foldS(b.name))));
+  return hit;
+}
+
+// Con ids: solo esos; con más de uno, nunca enchufes (un solo enchufe por id sí). Si no, lightTargets.
+// La usan la conversión de «cambiar» y la ruta por la nube de Shelly.
+export function resolveTargets(bulbs, c) {
+  const list = bulbs || [];
+  if (c && Array.isArray(c.ids)) {
+    const want = cleanIds(c.ids) || [];
+    const hit = list.filter((b) => want.includes(b.id));
+    return hit.length > 1 ? hit.filter((b) => b.kind !== "plug") : hit;
+  }
+  return lightTargets(list, c && c.target, c && c.kind);
+}
+
+// Orden de luces que llega de un celular o de la voz: solo campos conocidos y acotados
+export function lightCmd(b) {
+  if (!b || typeof b !== "object") return null;
+  const T = /^\d{1,2}:\d{2}$/, D = /^(daily|weekdays|weekend|once|((SUN|MON|TUE|WED|THU|FRI|SAT),?){1,7})$/;
+  if (b.schedule && typeof b.schedule === "object") {
+    const x = b.schedule;
+    if (!T.test(String(x.time || "")) || (x.days && !D.test(String(x.days)))) return null;
+    return { schedule: { target: String(x.target || "").slice(0, 40), kind: ["plug", "light"].includes(x.kind) ? x.kind : undefined, on: x.on !== false, time: String(x.time), days: String(x.days || "once"), brightness: Number(x.brightness) > 0 ? Math.min(100, Math.round(Number(x.brightness))) : undefined } };
+  }
+  if (b.unschedule && typeof b.unschedule === "object") {
+    const u = { key: String(b.unschedule.key || "").slice(0, 200) };
+    if (typeof b.unschedule.enable === "boolean") u.enable = b.unschedule.enable;
+    return u.key ? { unschedule: u } : null;
+  }
+  const c = { target: String(b.target || "all").slice(0, 40) };
+  // ids explícitos (celular: «todas» solo con luces en línea de habitaciones desbloqueadas).
+  // Una tablet antigua no conoce «ids»: «#ids» no coincide con nada, así que no apaga todo por error.
+  if (Array.isArray(b.ids)) {
+    const ids = cleanIds(b.ids);
+    if (!ids.length) return null;
+    c.ids = ids; c.target = "#ids";
+  }
+  if (b.kind === "plug" || b.kind === "light") c.kind = b.kind;
+  if (typeof b.on === "boolean") c.on = b.on;
+  if (b.toggle) c.toggle = true;
+  if (b.stay) c.stay = true; // ajustar brillo o tono sin prender
+  if (Number(b.brightness) > 0) c.brightness = Math.max(1, Math.min(100, Math.round(Number(b.brightness))));
+  if (Number(b.ct) > 0) c.ct = Math.max(2700, Math.min(6500, Math.round(Number(b.ct))));
+  if (["calida", "neutra", "fria"].includes(b.tone)) c.tone = b.tone;
+  // Tiene que haber algo que hacer además de a quién (target/ids, kind y stay no son acciones)
+  return Object.keys(c).some((k) => !["target", "ids", "kind", "stay"].includes(k)) ? c : null;
+}

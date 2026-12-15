@@ -10,6 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="NEXUS">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/rooms.css">
   <title>NEXUS Casa</title>
   <style>
     :root {
@@ -121,49 +122,16 @@
     details.meta2 { margin-top: 10px; font-size: 13px; }
     details.meta2 code { word-break: break-all; font-size: 12px; }
     .tv-search { display: flex; gap: 8px; margin: 0 0 6px; }
-    .lt-all { display: flex; gap: 8px; margin-bottom: 12px; }
-    .lt-all .btn { flex: 1; }
-    .lt-all .btn.off { background: var(--panel); color: var(--text); border: 1px solid var(--line); }
-    .lt-row { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; margin-bottom: 10px; }
-    .lt-row.on { border-color: rgba(232, 184, 106, .8); background: color-mix(in srgb, var(--panel) 88%, #e8b86a); }
-    .lt-head { display: flex; align-items: center; gap: 10px; }
-    .lt-name { flex: 1; min-width: 0; display: flex; flex-direction: column; font-weight: 600; }
-    .lt-name small { font-weight: 400; color: var(--muted); font-size: 13px; }
-    .lt-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-    .lt-chip { min-width: 52px; min-height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-size: 14px; }
-    .lt-chip.on { background: #e8b86a; border-color: #e8b86a; color: #1b1406; font-weight: 600; }
-    .lt-chip.lost { opacity: .45; }
     .ap-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
     .ap-row input, .ap-row select { width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); padding: 0 8px; }
     .ap-row .ap-name { grid-column: 1 / -1; }
     #pwApplEdit { width: 100%; margin: 6px 0 12px; }
-    .lt-lockbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-    .lt-lock { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: 22px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; font-size: 15px; font-weight: 600; flex: none; }
-    .lt-lock.open { background: #e8b86a; border-color: #e8b86a; color: #1b1406; }
-    .lt-lock.nudge { animation: ltNudge .45s ease; }
-    @keyframes ltNudge { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
-    @media (prefers-reduced-motion: reduce) { .lt-lock.nudge { animation: none; } }
-    .lt-row.locked .lt-sl input { pointer-events: none; opacity: .55; }
-    .lt-row.locked .lt-head button:not(.lt-zlock), .lt-row.locked .lt-chip, .lt-all.shut .btn { opacity: .5; }
-    .lt-zlock { flex: none; width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--line); background: var(--panel); color: var(--text); display: inline-flex; align-items: center; justify-content: center; padding: 0; margin-right: 10px; }
-    .lt-zlock { border: 2px solid var(--zc, var(--line)) !important; color: var(--zc, var(--text)) !important; }
-    .lt-zlock.open { background: var(--zc, #e8b86a) !important; color: #fff !important; }
-    .lt-plugs-h { display: flex; align-items: center; }
-    .lt-row[data-lock] { border-left: 5px solid var(--zc) !important; }
-    .lt-sl.idle { opacity: .45; }
-    .lt-idle { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
-    .lt-val { min-width: 74px; text-align: right; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
     .lt-sform { margin-bottom: 8px; }
     .lt-sform select, .lt-sform input { width: 100%; min-height: 46px; box-sizing: border-box; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: 0 10px; }
     #scAdd { width: 100%; margin-bottom: 10px; }
     #scList li { display: flex; align-items: center; gap: 8px; }
     #scList li .txt { flex: 1; min-width: 0; }
     #scList li.paused { opacity: .55; }
-    .lt-row.plug.on { border-color: rgba(127, 200, 169, .8); background: color-mix(in srgb, var(--panel) 88%, #7fc8a9); }
-    .lt-plugs-h { margin: 14px 0 6px; font-weight: 600; color: var(--muted); font-size: 14px; }
-    .lt-sl { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--muted); }
-    .lt-sl span:first-child { min-width: 46px; }
-    .lt-sl input { flex: 1; accent-color: #d9a24a; height: 28px; }
     .tv-search input { flex: 1; min-width: 0; font-size: 17px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
     .remote { display: flex; flex-direction: column; align-items: center; gap: 16px; margin: 14px 0 6px; }
     .dpad { position: relative; width: 230px; height: 230px; border-radius: 50%; background: var(--panel); border: 1px solid var(--line); box-shadow: inset 0 2px 10px rgba(0,0,0,.08); }
@@ -246,6 +214,11 @@
     .warn p { margin: 10px 0 0; line-height: 1.4; }
     .warn ul { margin: 8px 0 0; padding-left: 20px; list-style: disc; } .warn ul li { display: list-item; margin: 4px 0; padding: 0; border: 0; background: none; line-height: 1.35; font-size: 15px; }
     .warn .w-src { font-size: 13px; color: var(--muted); }
+    /* Habitaciones (rooms.css) en pantalla chica */
+    .rv.phone { font-size: 15px; }
+    .rv.phone .rv-cards { grid-template-columns: minmax(0, 1fr); }
+    .rv.phone .rv-val { min-width: 4.2em; }
+    .rv.phone .rv-tiles { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
   </style>
 </head>
 <body>
@@ -434,16 +407,7 @@
     </section>
 
     <section id="lights" class="hidden">
-      <div class="lt-lockbar">
-        <button class="lt-lock" type="button" id="ltLock" aria-pressed="false"></button>
-        <span class="meta2" id="ltLockHint">Toca el candado para prender, apagar o ajustar.</span>
-      </div>
-      <div class="lt-all">
-        <button class="btn" type="button" id="ltAllOn">Prender todas</button>
-        <button class="btn off" type="button" id="ltAllOff">Apagar todas</button>
-      </div>
-      <div id="ltList"></div>
-      <div id="ltPlugs"></div>
+      <div id="ltRooms"></div>
       <p class="meta2" id="ltUse"></p>
       <p class="pw-h">Gráfico de consumo</p>
       <div id="ltChart" style="font-size:14px"></div>
@@ -493,6 +457,8 @@
   </main>
 
   <script src="js/usagechart.js"></script>
+  <script src="js/devstate.js"></script>
+  <script src="js/roomsview.js"></script>
   <script>
     (function () {
       "use strict";
@@ -829,7 +795,7 @@
           if (msg.type === "presence" && msg.presence) renderPresence(msg.presence);
           if (msg.type === "lightsstate") {
             if (msg.id && ltWait.has(msg.id)) { ltWait.get(msg.id)(msg.ok, msg.msg); ltWait.delete(msg.id); }
-            if (Array.isArray(msg.bulbs)) { renderLights(msg.bulbs, msg.schedules); renderUse(ltEnergy, msg.bulbs); }
+            ltAdapter.onLive(msg);
           }
           if (msg.type === "tvresult" && tvWait.has(msg.id)) { tvWait.get(msg.id)(msg.ok, msg.msg); tvWait.delete(msg.id); }
           if (msg.type === "receipts" && store.get("tab") === "shop") loadReceipts();
@@ -1178,109 +1144,36 @@
       }
       document.querySelectorAll("[data-tv]").forEach((b) => b.addEventListener("click", () => tvSend(b.dataset.tv, b.dataset.arg, b)));
       $("tvSearch").addEventListener("submit", (e) => { e.preventDefault(); const q = $("tvQ").value.trim(); if (q) { tvSend($("tvYt").checked ? "ytsearch" : "search", q); $("tvQ").value = ""; $("tvQ").blur(); } });
-      // ---------- Luces: la orden pasa por el servidor a la tablet, que habla con las ampolletas ----------
+      // ---------- Luces: vista Habitaciones (roomsview.js + devstate.js, igual que la tablet) ----------
+      // Las órdenes pasan por el servidor a la tablet (o a la nube de Shelly). Candados por habitación
+      // y para los enchufes con las mismas claves y reglas que la tablet.
       const ltWait = new Map();
-      let ltBulbs = [];
+      let ltBulbs = [], ltEnergy = null, ltScheds = [], ltRooms = null;
+      const ltLocks = NexusDevState.SectorLocks({ ttl: 30000 });
+      const ltAdapter = NexusRooms.serverAdapter({
+        api, locks: ltLocks,
+        onData: ({ bulbs, energy, schedules }) => {
+          ltBulbs = bulbs;
+          if (energy !== undefined) ltEnergy = energy;
+          renderUse(ltEnergy, bulbs);
+          if (schedules !== ltScheds) { ltScheds = schedules; renderScheds(); }
+          if (document.activeElement !== $("scWhat")) fillSchedWhat(bulbs);
+        },
+      });
       async function loadLights() {
-        try { const j = await api("/api/lights"); renderLights(j.bulbs || [], j.schedules || []); renderUse(j.energy, j.bulbs || []); }
+        if (!ltRooms) ltRooms = NexusRooms.mount($("ltRooms"), ltAdapter, { className: "phone", empty: "Todavía no hay luces. Se buscan desde la tablet: Casa → Luces." });
+        try { await ltAdapter.refresh(); }
         catch (e) { $("ltState").textContent = "No se pudieron cargar las luces."; }
       }
+      // Estado nuevo que llega en vivo o tras una orden
+      function renderLights(all, scheds) { ltAdapter.onLive({ type: "lightsstate", bulbs: all, schedules: scheds }); }
       // Consumo de las ampolletas (lo mide cada Shelly y lo suma el servidor)
-      let ltEnergy = null;
       function renderUse(e, bulbs) {
-        ltEnergy = e;
         const f = (x, d) => Number(x || 0).toFixed(d).replace(".", ",");
         const w = bulbs.filter((b) => !b.off).reduce((t, b) => t + (b.power || 0), 0);
         $("ltUse").textContent = e
           ? `Consumo de luces y enchufes: ahora ${f(w, 0)} W. Hoy ${f(e.today.kwh, 2)} kWh (${f(e.today.kr, 2)} kr). Este mes ${f(e.month.kwh, 2)} kWh (${f(e.month.kr, 2)} kr).` + (e.prev ? ` Mes pasado ${f(e.prev.kr, 2)} kr.` : "")
           : (bulbs.length ? `Consumo de las luces ahora: ${f(w, 0)} W. El gasto en coronas aparece cuando la tablet lleve media hora midiendo.` : "");
-      }
-      let ltScheds = [];
-      function renderLights(all, scheds, force) {
-        if (Array.isArray(scheds)) { ltScheds = scheds; renderScheds(); }
-        ltBulbs = all;
-        const bulbs = all.filter((b) => b.kind !== "plug");
-        renderPlugs(all.filter((b) => b.kind === "plug"));
-        if (document.activeElement !== $("scWhat")) fillSchedWhat(all);
-        const ae = document.activeElement;
-        if (!force && ae && ae.type === "range" && ae.closest("#ltList")) return; // no mover el deslizador que se está usando
-        const groups = new Map();
-        for (const b of bulbs) {
-          const name = b.room || (b.name || "").trim() || "Sin nombre";
-          if (!groups.has(name)) groups.set(name, []);
-          groups.get(name).push(b);
-        }
-        const list = [...groups.entries()].sort((a, b) => (a[0] === "Sin nombre") - (b[0] === "Sin nombre") || a[0].localeCompare(b[0], "es"));
-        if (bulbs.length && /^(Las luces las controla|Todavía no hay luces|$)/.test($("ltState").textContent.trim())) $("ltState").textContent = "Toca una habitación para prenderla o apagarla, o cada número para una sola ampolleta.";
-        $("ltList").replaceChildren(...list.map(([name, bs]) => {
-          const on = bs.filter((b) => b.on && !b.off).length;
-          const ref = bs.find((b) => b.on) || bs[0];
-          const target = name === "Sin nombre" ? bs[0].id : name;
-          const zk = "room:" + name, shut = ltIsLocked(zk);
-          const row = el("div", "lt-row" + (on ? " on" : "") + (shut ? " locked" : ""));
-          row.dataset.lock = zk; row.dataset.lockName = name; row.style.setProperty("--zc", ltColor(zk, name));
-          const head = el("div", "lt-head");
-          head.append(ltZoneBtn(zk, name));
-          const nm = el("div", "lt-name", name);
-          nm.append(el("small", "", bs.length === 1 ? (bs[0].off ? "Sin conexión" : on ? "Encendida · " + ref.brightness + " %" : "Apagada") : on + " de " + bs.length + " encendidas"));
-          const t = el("button", on ? "btn" : "ghost-btn", on ? "Apagar" : "Prender");
-          t.type = "button";
-          t.addEventListener("click", () => ltSend({ target, on: !on }, t));
-          head.append(nm, t);
-          // Una por una: cada ampolleta de la habitación tiene su botón
-          let chips = null;
-          if (bs.length > 1) {
-            chips = el("div", "lt-chips");
-            const fold = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
-            for (const b of bs.slice().sort((x, y) => (x.name || "").localeCompare(y.name || "", "es", { numeric: true }))) {
-              const full = (b.name || "").trim();
-              const lbl = full && fold(full).startsWith(fold(name)) ? full.slice(name.length).trim() || full : full || "?";
-              const c = el("button", "lt-chip" + (b.on && !b.off ? " on" : "") + (b.off ? " lost" : ""), lbl);
-              c.type = "button";
-              c.setAttribute("aria-pressed", b.on && !b.off ? "true" : "false");
-              c.setAttribute("aria-label", (full || name) + (b.off ? ", sin conexión" : b.on ? ", encendida" : ", apagada"));
-              c.addEventListener("click", () => ltSend({ target: b.id, on: !(b.on && !b.off) }, c));
-              chips.append(c);
-            }
-          }
-          const sl = (label, attrs, key, end) => {
-            const w = el("label", "lt-sl"); const i = document.createElement("input");
-            Object.assign(i, { type: "range", ...attrs });
-            const v = el("b", "lt-val");
-            const paint = () => { const t = key === "ct" ? Math.round((6500 - Number(i.value)) / 38) + " % cálida" : i.value + " %"; v.textContent = t; i.setAttribute("aria-valuetext", t); };
-            i.addEventListener("input", () => { paint(); ltTouch(zk); });
-            // Mover el brillo o el tono no prende una luz apagada
-            i.addEventListener("change", () => { ltSend({ target, [key]: Number(i.value), stay: true }); i.blur(); });
-            w.append(el("span", "", label), i); if (end) w.append(el("span", "", end));
-            w.append(v); paint();
-            // Apagada: la ampolleta no guarda el ajuste; los controles esperan a que se prenda
-            if (!on) { i.disabled = true; v.textContent = "—"; w.classList.add("idle"); }
-            return w;
-          };
-          row.append(head, ...(chips ? [chips] : []), ...(on ? [] : [el("p", "lt-idle", "Prende la luz para ajustar el brillo y el tono.")]),
-            sl("Brillo", { min: 1, max: 100, value: ref.brightness || 100 }, "brightness"),
-            sl("Cálida", { min: 2700, max: 6500, step: 100, value: ref.ct || 2700 }, "ct", "Fría"));
-          return row;
-        }));
-        if (!bulbs.length) $("ltState").textContent = "Todavía no hay luces. Se buscan desde la tablet: Casa → Luces.";
-        ltPaintTop();
-      }
-      function renderPlugs(plugs) {
-        const box = $("ltPlugs"); box.replaceChildren();
-        if (!plugs.length) return;
-        const ph = el("div", "lt-plugs-h"); ph.append(ltZoneBtn("plugs", "Enchufes"), el("span", "", "Enchufes")); box.append(ph);
-        const shut = ltIsLocked("plugs");
-        for (const b of plugs.slice().sort((x, y) => (x.name || "").localeCompare(y.name || "", "es", { numeric: true }))) {
-          const on = b.on && !b.off;
-          const row = el("div", "lt-row plug" + (on ? " on" : "") + (shut ? " locked" : ""));
-          row.dataset.lock = "plugs"; row.dataset.lockName = "Enchufes"; row.style.setProperty("--zc", ltColor("plugs"));
-          const head = el("div", "lt-head");
-          const nm = el("div", "lt-name", b.name || "Enchufe sin nombre");
-          nm.append(el("small", "", b.off ? "Sin conexión" : on ? `Encendido · ${Math.round(b.power || 0)} W` : "Apagado"));
-          const t = el("button", on ? "btn" : "ghost-btn", on ? "Apagar" : "Prender"); t.type = "button"; t.disabled = !!b.off;
-          t.addEventListener("click", () => ltSend({ target: b.id, kind: "plug", on: !on }, t));
-          head.append(nm, t); row.append(head); box.append(row);
-        }
       }
       function fillSchedWhat(all) {
         const sel = $("scWhat"), cur = sel.value; sel.replaceChildren();
@@ -1317,111 +1210,18 @@
         const k = v.slice(0, 1), id = v.slice(2);
         ltSend({ schedule: { target: id, kind: k === "p" ? "plug" : k === "r" ? "light" : undefined, on: $("scOn").value === "on", time: $("scTime").value, days: $("scDays").value } }, e.currentTarget);
       });
-      // Cambio local inmediato (se corrige solo con el estado real que manda la tablet)
-      function ltLocal(cmd) {
-        if (typeof cmd.on !== "boolean") return;
-        const t = cmd.target;
-        const hit = (b) => t === "all" ? b.kind !== "plug" : b.id === t || (b.kind !== "plug" && (b.room || (b.name || "").trim() || "Sin nombre") === t);
-        ltBulbs = ltBulbs.map((b) => hit(b) ? { ...b, on: cmd.on } : b);
-        renderLights(ltBulbs, undefined, true);
-      }
+      // Programaciones: la orden va a la tablet, que la guarda en cada aparato
       async function ltSend(cmd, btn) {
         $("ltState").textContent = "Enviando…";
-        ltLocal(cmd);
+        if (btn) btn.disabled = true;
+        const done = (text) => { $("ltState").textContent = text; if (btn) btn.disabled = false; };
         try {
           const j = await api("/api/lights", { method: "POST", body: cmd });
-          // Hecho directo por la nube de Shelly: ya viene el estado nuevo
-          if (j.done) {
-            $("ltState").textContent = j.msg ? "Listo, pero " + j.msg + "." : "Listo.";
-            if (Array.isArray(j.bulbs)) { renderLights(j.bulbs, undefined, true); renderUse(ltEnergy, j.bulbs); }
-            return;
-          }
-          // Si en 4 s no llegó la respuesta (conexión en vivo cortada), se pide el estado real
-          const slow = setTimeout(loadLights, 4000);
-          const t = setTimeout(() => { ltWait.delete(j.id); $("ltState").textContent = "No llegó respuesta de las luces. Revisa que tengan conexión."; loadLights(); }, 15000);
-          ltWait.set(j.id, (ok, msg) => { clearTimeout(t); clearTimeout(slow); $("ltState").textContent = ok ? (msg ? "Listo, pero " + msg + "." : "Listo.") : "No se pudo: " + (msg || "la ampolleta no responde"); if (!ok) loadLights(); });
-        } catch (err) { $("ltState").textContent = "No se pudo enviar: " + (err.message || "error"); loadLights(); }
+          if (j.done) { done(j.msg ? "Listo, pero " + j.msg + "." : "Listo."); if (Array.isArray(j.bulbs)) renderLights(j.bulbs); return; }
+          const t = setTimeout(() => { ltWait.delete(j.id); done("No llegó respuesta de la tablet. Revisa que esté encendida."); loadLights(); }, 15000);
+          ltWait.set(j.id, (ok, msg) => { clearTimeout(t); done(ok ? (msg ? "Listo, pero " + msg + "." : "Listo.") : "No se pudo: " + (msg || "la tablet no respondió")); if (!ok) loadLights(); });
+        } catch (err) { done("No se pudo enviar: " + (err.message || "error")); loadLights(); }
       }
-      // Candados: uno por habitación y otro para los enchufes, para no prender, apagar ni mover
-      // el brillo sin querer al deslizar. Todo parte bloqueado; cada uno se cierra solo tras 30 s.
-      const ltOpen = new Map(); // zona → temporizador
-      const LOCK_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="5.5" y="10.5" width="13" height="10" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>';
-      const UNLOCK_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="5.5" y="10.5" width="13" height="10" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 6.8-1.2"/></svg>';
-      function ltIsLocked(k) { return !ltOpen.has(k); }
-      function ltArm(k) { clearTimeout(ltOpen.get(k)); ltOpen.set(k, setTimeout(() => ltSetZone(k, true), 30000)); }
-      function ltTouch(k) { if (k && ltOpen.has(k)) ltArm(k); }
-      function ltZones() {
-        const z = new Set();
-        for (const b of ltBulbs || []) z.add(b.kind === "plug" ? "plugs" : "room:" + (b.room || (b.name || "").trim() || "Sin nombre"));
-        return [...z];
-      }
-      function ltRedraw() {
-        if (document.activeElement && document.activeElement.closest && document.activeElement.closest("#lights")) document.activeElement.blur();
-        if (ltBulbs) renderLights(ltBulbs, undefined, true);
-        ltPaintTop();
-      }
-      function ltPaintTop() {
-        const zs = ltZones(), some = !zs.length || zs.some(ltIsLocked);
-        const b = $("ltLock");
-        b.innerHTML = (some ? LOCK_SVG : UNLOCK_SVG) + `<span>${some ? "Desbloquear todo" : "Bloquear todo"}</span>`;
-        b.classList.toggle("open", !some);
-        b.setAttribute("aria-pressed", some ? "false" : "true");
-        $("ltLockHint").textContent = some ? "Cada habitación y los enchufes tienen su candado." : "Todo desbloqueado. Se bloquea solo tras 30 s.";
-        const anyRoom = ltZones().some((k) => k.startsWith("room:") && !ltIsLocked(k));
-        $("ltAllOn").parentElement.classList.toggle("shut", !anyRoom);
-      }
-      function ltSetZone(k, shut) {
-        if (shut) { clearTimeout(ltOpen.get(k)); ltOpen.delete(k); } else ltArm(k);
-        ltRedraw();
-      }
-      const ZONE_COLORS = { "salon": "#7f8a96", "cocina": "#d9822b", "dormitorio 1": "#4f86e0", "dormitorio 2": "#8e62d0", "recibidor": "#3fa88c", "bano": "#2fa3c7" };
-      const ZONE_SPARE = ["#c75b7a", "#8a9a3b", "#b8873a", "#4fa7a0", "#a06bb5"];
-      function ltColor(k, name) {
-        if (k === "plugs") return "#e0457b";
-        const f = String(name || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-        if (ZONE_COLORS[f]) return ZONE_COLORS[f];
-        let h = 0; for (const ch of f) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-        return ZONE_SPARE[h % ZONE_SPARE.length];
-      }
-      function ltZoneBtn(k, name) {
-        const shut = ltIsLocked(k);
-        const b = el("button", "lt-zlock" + (shut ? "" : " open")); b.type = "button";
-        b.style.setProperty("--zc", ltColor(k, name));
-        b.innerHTML = shut ? LOCK_SVG : UNLOCK_SVG;
-        b.setAttribute("aria-pressed", shut ? "false" : "true");
-        b.setAttribute("aria-label", (shut ? "Desbloquear " : "Bloquear ") + name);
-        b.addEventListener("click", (e) => { e.stopPropagation(); ltSetZone(k, !shut); });
-        return b;
-      }
-      function ltSay(msg) {
-        $("ltLockHint").textContent = msg;
-        const b = $("ltLock"); b.classList.remove("nudge"); void b.offsetWidth; b.classList.add("nudge");
-      }
-      $("ltLock").addEventListener("click", () => {
-        const zs = ltZones();
-        if (zs.some(ltIsLocked)) zs.forEach(ltArm); else { for (const t of ltOpen.values()) clearTimeout(t); ltOpen.clear(); }
-        ltRedraw();
-      });
-      // Toque en una zona bloqueada: solo avisa
-      for (const id of ["ltList", "ltPlugs"]) {
-        $(id).addEventListener("click", (e) => {
-          const z = e.target.closest("[data-lock]");
-          if (!z || !e.target.closest("button, input") || e.target.closest(".lt-zlock")) return;
-          if (ltIsLocked(z.dataset.lock)) { e.preventDefault(); e.stopImmediatePropagation(); ltSay(`${z.dataset.lockName} está bloqueado: toca su candado primero.`); }
-          else ltTouch(z.dataset.lock);
-        }, true);
-      }
-      // «Prender/Apagar todas»: solo las habitaciones desbloqueadas
-      function ltAll(on, btn) {
-        const zs = ltZones().filter((k) => k.startsWith("room:"));
-        const open = zs.filter((k) => !ltIsLocked(k));
-        if (!open.length) return ltSay("Desbloquea primero las habitaciones que quieras cambiar.");
-        if (open.length === zs.length) return ltSend({ target: "all", on }, btn);
-        for (const k of open) { ltTouch(k); const name = k.slice(5); const b = (ltBulbs || []).find((x) => x.kind !== "plug" && (x.room || (x.name || "").trim() || "Sin nombre") === name); ltSend({ target: name === "Sin nombre" && b ? b.id : name, on }, btn); }
-      }
-      $("ltAllOn").addEventListener("click", (e) => ltAll(true, e.currentTarget));
-      $("ltAllOff").addEventListener("click", (e) => ltAll(false, e.currentTarget));
-      ltRedraw();
 
       tab(store.get("tab") || "shop");
 

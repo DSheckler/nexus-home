@@ -115,3 +115,20 @@ test("tocar una luz: si la orden funciona, queda el cambio", async () => {
   assert.equal(L.list().find((x) => x.id === "l1").on, false);
   assert.equal(L.list().find((x) => x.id === "l1").connectivity, "online");
 });
+
+test("tablet: orden con varios ids nunca toca enchufes; un enchufe solo por id sí", async () => {
+  const { L, calls } = load(DEVICES());
+  await L.apply({ ids: ["l1", "l2", "p1"], on: false });
+  let sets = calls.filter((c) => c.method.endsWith(".Set"));
+  assert.ok(!sets.some((c) => c.method.startsWith("Switch")), "el enchufe no se toca en grupo");
+  assert.deepEqual(sets.map((c) => c.ip).sort(), ["10.0.0.1", "10.0.0.2"]);
+  calls.length = 0;
+  await L.apply({ ids: ["p1"], on: false });
+  sets = calls.filter((c) => c.method.endsWith(".Set"));
+  assert.deepEqual(sets.map((c) => c.method), ["Switch.Set"]);
+});
+
+test("tablet: una tablet nueva no confunde «#ids» de una orden vieja con «todas»", async () => {
+  const { L } = load(DEVICES());
+  await assert.rejects(L.apply({ target: "#ids", on: false }), /No encuentro/);
+});

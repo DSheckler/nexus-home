@@ -111,6 +111,110 @@
     return (devices || []).filter((d) => d.kind !== "plug" && !isLocked(keyOf(d)) && connectivityOf(d) === "online");
   }
 
+  // ---------- habitaciones (compartido por tablet, celular y tests) ----------
+  // Un color por lugar (el mismo en el plano, su candado y el celular); los enchufes tienen el suyo
+  const ZONE_COLORS = { "salon": "#7f8a96", "cocina": "#d9822b", "dormitorio 1": "#4f86e0", "dormitorio 2": "#8e62d0", "recibidor": "#3fa88c", "bano": "#2fa3c7" };
+  const SPARE = ["#c75b7a", "#8a9a3b", "#b8873a", "#4fa7a0", "#a06bb5"];
+  const PLUG_COLOR = "#e0457b";
+  function zoneColor(name) {
+    const f = fold(name || "");
+    if (ZONE_COLORS[f]) return ZONE_COLORS[f];
+    let h = 0; for (const ch of f) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return SPARE[h % SPARE.length];
+  }
+  const isPlug = (d) => !!d && d.kind === "plug";
+  const roomName = (d, roomOf) => (roomOf ? roomOf(d) : d.room) || String(d.name || "").trim() || "Sin nombre";
+  // Sector de un aparato: su habitación, o «enchufes» para todos los enchufes
+  const sectorOf = (d, roomOf) => isPlug(d) ? PLUGS : roomKey(roomName(d, roomOf));
+  const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || ""), "es", { numeric: true });
+
+  // Tarjetas: una por habitación (solo luces) y una para los enchufes al final
+  function groupRooms(devices, roomOf) {
+    const m = new Map();
+    for (const d of devices || []) {
+      if (isPlug(d)) continue;
+      const name = roomName(d, roomOf), key = roomKey(name);
+      if (!m.has(key)) m.set(key, { key, name, plug: false, color: zoneColor(name), devices: [] });
+      m.get(key).devices.push(d);
+    }
+    const rooms = [...m.values()].sort((a, b) => (a.name === "Sin nombre") - (b.name === "Sin nombre") || a.name.localeCompare(b.name, "es"));
+    rooms.forEach((r) => r.devices.sort(byName));
+    const plugs = (devices || []).filter(isPlug).sort(byName);
+    if (plugs.length) rooms.push({ key: PLUGS, name: "Enchufes", plug: true, color: PLUG_COLOR, devices: plugs });
+    return rooms;
+  }
+
+  // Resumen en palabras: «2 encendidas · 1 sin conexión», «Todas apagadas»…
+  function roomSummary(devs, plug) {
+    const c = { on: 0, off: 0, checking: 0, offline: 0, unknown: 0 };
+    for (const d of devs || []) {
+      const v = view(d);
+      if (v.connectivity === "offline") c.offline++;
+      else if (v.connectivity === "checking") c.checking++;
+      else if (v.power === "on") c.on++;
+      else if (v.power === "off") c.off++;
+      else c.unknown++;
+    }
+    const n = (devs || []).length;
+    const w = (k, one, many) => (k === 1 ? "1 " + one : k + " " + many);
+    let text;
+    if (!n) text = "Sin aparatos";
+    else if (n === 1) text = view(devs[0]).text;
+    else if (c.on === n) text = plug ? "Todos encendidos" : "Todas encendidas";
+    else if (c.off === n) text = plug ? "Todos apagados" : "Todas apagadas";
+    else {
+      const parts = [];
+      if (c.on) parts.push(w(c.on, plug ? "encendido" : "encendida", plug ? "encendidos" : "encendidas"));
+      if (c.off) parts.push(w(c.off, plug ? "apagado" : "apagada", plug ? "apagados" : "apagadas"));
+      if (c.checking) parts.push(c.checking + " comprobando");
+      if (c.offline) parts.push(c.offline + " sin conexión");
+      if (c.unknown) parts.push(c.unknown + " sin datos");
+      text = parts.join(" · ");
+    }
+    return { ...c, total: n, text };
+  }
+
+  // «hace 5 min», sin inventar precisión
+  function agoText(ms) {
+    const s = Math.max(0, ms) / 1000;
+    if (s < 90) return "hace un momento";
+    const m = Math.round(s / 60);
+    if (m < 60) return `hace ${m} min`;
+    const h = Math.round(m / 60);
+    if (h < 36) return `hace ${h} h`;
+    const d = Math.round(h / 24);
+    return d === 1 ? "hace 1 día" : `hace ${d} días`;
+  }
+  // Solo si se sabe cuándo contestó por última vez
+  function seenText(d, now) {
+    const v = normalize(d);
+    if (!v.lastSeenAt) return "";
+    const t = (now == null ? Date.now() : now) - v.lastSeenAt;
+    if (v.connectivity === "offline") return "sin conexión desde " + agoText(t);
+    if (v.connectivity === "checking" || v.connectivity === "unknown") return "última respuesta " + agoText(t);
+    return "";
+  }
+
+  // Orden con ids explícitos: strings acotados, sin repetir, como mucho 40. Con más de un aparato
+  // los enchufes quedan fuera (nunca en grupo); un solo enchufe por id sí se permite.
+  const MAX_IDS = 40;
+  function cleanIds(ids) {
+    if (!Array.isArray(ids)) return null;
+    const out = [];
+    for (const x of ids) {
+      if (typeof x !== "string") continue;
+      const id = x.trim().slice(0, 40);
+      if (id && !out.includes(id)) out.push(id);
+      if (out.length >= MAX_IDS) break;
+    }
+    return out;
+  }
+  function idsTargets(devices, ids) {
+    const want = cleanIds(ids) || [];
+    const list = (devices || []).filter((d) => want.includes(d.id));
+    return list.length > 1 ? list.filter((d) => !isPlug(d)) : list;
+  }
+
   // ---------- mantener presionado (pantalla) ----------
   // el: elemento. onHold() tras ms sin mover el dedo; onTap() si se suelta antes.
   // onProgress(true|false) para dibujar el progreso. enabled() permite apagarlo (p. ej. al ubicar luces).
@@ -175,5 +279,6 @@
     return { cancel: end, active: () => pid !== null };
   }
 
-  return { FAILS_TO_OFFLINE, connectivityOf, normalize, nextConnectivity, markSeen, view, offlineMessage, fold, PLUGS, roomKey, SectorLocks, bulkTargets, pressable };
+  return { FAILS_TO_OFFLINE, connectivityOf, normalize, nextConnectivity, markSeen, view, offlineMessage, fold, PLUGS, roomKey, SectorLocks, bulkTargets, pressable,
+    ZONE_COLORS, PLUG_COLOR, zoneColor, sectorOf, groupRooms, roomSummary, agoText, seenText, MAX_IDS, cleanIds, idsTargets };
 });

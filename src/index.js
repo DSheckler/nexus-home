@@ -14,7 +14,7 @@ import { getDevices, controlDevice, setDeviceConfig } from "./devices.js";
 import { loadConfig, config } from "./config.js";
 import { notify, hubOf } from "./hub.js";
 import { cloudReady, cloudSet, cloudState } from "./shellycloud.js";
-import { cleanBulb, stateSig, mergeCloud } from "./lightstate.js";
+import { cleanBulb, stateSig, mergeCloud, resolveTargets, lightCmd } from "./lightstate.js";
 import { powerMonth, saveReading, deleteReading, getAppliances, saveAppliances, APPLIANCE_EXAMPLES } from "./consumption.js";
 import * as P from "./planner.js";
 import { getWeeklyBriefing } from "./weekly.js";
@@ -29,47 +29,8 @@ export { HomeHub } from "./hub.js";
 const VERSION = "1.40.2";
 
 // Todo lo de la casa en una sola petición para el panel
-// Orden de luces validada: { target, on?, toggle?, brightness?, ct?, tone? }
-function lightCmd(b) {
-  if (!b || typeof b !== "object") return null;
-  const T = /^\d{1,2}:\d{2}$/, D = /^(daily|weekdays|weekend|once|((SUN|MON|TUE|WED|THU|FRI|SAT),?){1,7})$/;
-  if (b.schedule && typeof b.schedule === "object") {
-    const x = b.schedule;
-    if (!T.test(String(x.time || "")) || (x.days && !D.test(String(x.days)))) return null;
-    return { schedule: { target: String(x.target || "").slice(0, 40), kind: ["plug", "light"].includes(x.kind) ? x.kind : undefined, on: x.on !== false, time: String(x.time), days: String(x.days || "once"), brightness: Number(x.brightness) > 0 ? Math.min(100, Math.round(Number(x.brightness))) : undefined } };
-  }
-  if (b.unschedule && typeof b.unschedule === "object") {
-    const u = { key: String(b.unschedule.key || "").slice(0, 200) };
-    if (typeof b.unschedule.enable === "boolean") u.enable = b.unschedule.enable;
-    return u.key ? { unschedule: u } : null;
-  }
-  const c = { target: String(b.target || "all").slice(0, 40) };
-  if (b.kind === "plug" || b.kind === "light") c.kind = b.kind;
-  if (typeof b.on === "boolean") c.on = b.on;
-  if (b.toggle) c.toggle = true;
-  if (b.stay) c.stay = true; // ajustar brillo o tono sin prender
-  if (Number(b.brightness) > 0) c.brightness = Math.max(1, Math.min(100, Math.round(Number(b.brightness))));
-  if (Number(b.ct) > 0) c.ct = Math.max(2700, Math.min(6500, Math.round(Number(b.ct))));
-  if (["calida", "neutra", "fria"].includes(b.tone)) c.tone = b.tone;
-  return Object.keys(c).filter((k) => k !== "kind" && k !== "stay").length > 1 ? c : null;
-}
-
-// Qué aparatos toca una orden (igual que en la tablet): «todas» y las habitaciones son
-// solo luces; un enchufe solo por su nombre o si la orden dice kind "plug"
+// Orden de luces validada (lightCmd) y a qué aparatos va (resolveTargets): src/lightstate.js
 const foldS = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-function lightTargets(bulbs, t, kind) {
-  const lights = bulbs.filter((b) => b.kind !== "plug"), plugs = bulbs.filter((b) => b.kind === "plug");
-  const pool = kind === "plug" ? plugs : kind === "light" ? lights : bulbs;
-  if (!t || t === "all" || /^tod/.test(foldS(t))) return kind === "plug" ? [] : lights;
-  const byId = bulbs.filter((b) => b.id === t);
-  if (byId.length) return byId;
-  const f = foldS(t);
-  const byRoom = (kind ? pool : lights).filter((b) => foldS(b.room) === f);
-  if (byRoom.length) return byRoom;
-  let hit = pool.filter((b) => foldS(b.name) === f);
-  if (!hit.length) hit = pool.filter((b) => b.name && (foldS(b.name).includes(f) || f.includes(foldS(b.name))));
-  return hit;
-}
 const TONE_K = { calida: 2700, neutra: 4000, fria: 6500 };
 
 // Orden de luces: va a la tablet (red de la casa, rápida) y a la vez a la nube de Shelly
@@ -81,12 +42,13 @@ async function sendLights(env, ctx, c, id) {
     const st = await env.NEXUS_KV.get("lights", "json").catch(() => null);
     if (c.toggle && st && Array.isArray(st.bulbs)) {
       // «Cambiar» no se puede cumplir dos veces: se convierte en prender o apagar
-      const list = lightTargets(st.bulbs, c.target, c.kind);
+      const list = resolveTargets(st.bulbs, c);
       cmd = { ...c, on: !list.some((b) => b.on) }; delete cmd.toggle;
     }
     // La tablet tiene 2,5 s para confirmar; si no, la cumple la nube (solo si sigue siendo la última orden)
     const hub = hubOf(env);
-    const key = foldS((cmd.kind || "") + ":" + (cmd.target || "all"));
+    // Clave de «la última orden para lo mismo»: con ids, los aparatos de la orden
+    const key = foldS((cmd.kind || "") + ":" + (cmd.ids ? cmd.ids.slice().sort().join(",") : (cmd.target || "all")));
     const p = (async () => {
       if (hub) await hub.lightsClaim(key, id);
       notify(env, ctx, { type: "lights", id, cmd }, ["full"]);
@@ -105,7 +67,8 @@ async function lightsViaCloud(env, ctx, c, id, st0) {
   if (!cloudReady(env) || c.schedule || c.unschedule) return null;
   const st = st0 || await env.NEXUS_KV.get("lights", "json");
   if (!st || !Array.isArray(st.bulbs)) return null;
-  const list = lightTargets(st.bulbs, c.target, c.kind);
+  // Con varios ids nunca hay enchufes (resolveTargets): la nube tampoco los toca en grupo
+  const list = resolveTargets(st.bulbs, c);
   if (!list.length) return null;
   const args = {};
   if (typeof c.on === "boolean") args.on = c.on;

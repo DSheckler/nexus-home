@@ -1065,21 +1065,65 @@
 
   async function openHouse() {
     openSheet("Casa", N.h("p", { class: "sheet-sub" }, "Cargando…"));
-    let j = null, plan = null;
-    try { [j, plan] = await Promise.all([N.api("/api/devices"), N.api("/api/floorplan").then((r) => r.plan).catch(() => null)]); } catch { /* sin conexión */ }
+    const L = window.NexusLights, local = !!(L && L.available());
+    let j = null, plan = null, lights = null;
+    try {
+      [j, plan, lights] = await Promise.all([
+        N.api("/api/devices").catch(() => null),
+        N.api("/api/floorplan").then((r) => r.plan).catch(() => null),
+        local ? Promise.resolve(null) : N.api("/api/lights").catch(() => null)]);
+    } catch { /* sin conexión */ }
     if (!sheet) return;
     const body = [];
-    if (plan && plan.rooms && plan.rooms.length) {
+    const hasPlan = !!(plan && plan.rooms && plan.rooms.length);
+    // Sin la app de la tablet, las luces que reportó la tablet al servidor
+    const serverLights = !local && lights && Array.isArray(lights.bulbs) && lights.bulbs.length > 0;
+    if (hasPlan || local || serverLights) {
       sheet.firstChild.classList.add("wide");
-      const L = window.NexusLights;
-      if (L && L.available()) {
-        // Luces Shelly locales sobre el plano (la tablet guarda dónde está cada una)
-        body.push(L.planView(plan, (p) => N.api("/api/floorplan", { method: "PUT", body: { plan: p } })));
-      } else {
-        body.push(N.h("p", { class: "sheet-sub" }, j && j.devices.length ? "Toca una luz para encenderla o apagarla." : "Plano listo. Las luces aparecerán aquí cuando conectes dispositivos Shelly."));
-        body.push(floorPlan(plan, (j && j.devices) || []));
+      // Plano y Habitaciones comparten los candados: se cierran al abrir Casa, no al cambiar de vista
+      if (local) L.lockAll();
+      const views = [];
+      if (hasPlan) views.push(["plan", "Plano"]);
+      if ((local || serverLights) && window.NexusRooms) views.push(["rooms", "Habitaciones"]);
+      if (!views.length) views.push(["plan", "Plano"]);
+      const area = N.h("div", { class: "house-view" });
+      let server = null;
+      const serverAdapter = () => {
+        if (server) return server;
+        // Sin conexión en vivo en esta página: se confirma pidiendo el estado de nuevo
+        server = window.NexusRooms.serverAdapter({ api: N.api, noLive: true });
+        server.refresh().catch(() => {});
+        return server;
+      };
+      const tabs = views.map(([v, label]) => N.h("button", { type: "button", role: "tab", "aria-selected": "false", "data-view": v, onclick: () => show(v) }, label));
+      const seg = views.length > 1 ? N.h("div", { class: "seg house-seg", role: "tablist", "aria-label": "Vista de la casa" }, ...tabs) : null;
+      if (seg) seg.addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+        const i = views.findIndex(([v]) => v === area.dataset.view), n = (i + (e.key === "ArrowRight" ? 1 : -1) + views.length) % views.length;
+        show(views[n][0]); tabs[n].focus();
+      });
+      function show(v) {
+        area.dataset.view = v;
+        tabs.forEach((t) => { const on = t.dataset.view === v; t.setAttribute("aria-selected", String(on)); t.tabIndex = on ? 0 : -1; });
+        if (v === "rooms") {
+          const box = N.h("div", { class: "house-rooms" });
+          area.replaceChildren(box);
+          window.NexusRooms.mount(box, local ? L.roomsAdapter() : serverAdapter(), { empty: "Todavía no hay luces." });
+          // Estado al día mientras se ve: la tablet consulta los aparatos; sin la app, el servidor
+          const tick = () => (local ? L.poll() : serverAdapter().refresh()).catch(() => {});
+          const live = setInterval(() => { if (!box.isConnected) return clearInterval(live); tick(); }, local ? 5000 : 10000);
+          tick();
+        } else if (local) {
+          // Luces Shelly locales sobre el plano (la tablet guarda dónde está cada una)
+          area.replaceChildren(L.planView(plan, (p) => N.api("/api/floorplan", { method: "PUT", body: { plan: p } })));
+        } else {
+          area.replaceChildren(N.h("p", { class: "sheet-sub" }, j && j.devices && j.devices.length ? "Toca una luz para encenderla o apagarla." : "Plano listo. Las luces aparecerán aquí cuando conectes dispositivos Shelly."),
+            floorPlan(plan, (j && j.devices) || []));
+        }
       }
-      sheet.firstChild.replaceChildren(sheet.firstChild.firstChild, ...body, houseExtras(), guestButton());
+      // En la tablet la vista principal es el Plano
+      show(views[0][0]);
+      sheet.firstChild.replaceChildren(sheet.firstChild.firstChild, ...(seg ? [seg] : []), area, houseExtras(), guestButton());
       return;
     }
     if (!j) body.push(N.h("p", { class: "empty" }, "No pude consultar los dispositivos."));

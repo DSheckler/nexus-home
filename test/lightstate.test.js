@@ -52,3 +52,32 @@ test("GET con la nube: actualiza connectivity, off y lastSeenAt", async () => {
   mergeCloud(same, undefined, NOW);
   assert.equal(same.connectivity, "checking", "sin dato de la nube no cambia");
 });
+
+const BULBS = [
+  { id: "c1", kind: "light", name: "Cocina 1", room: "Cocina", on: true },
+  { id: "c2", kind: "light", name: "Cocina 2", room: "Cocina", on: false },
+  { id: "p1", kind: "plug", name: "Termo", room: "Cocina", on: true },
+  { id: "p2", kind: "plug", name: "Refrigerador", room: "Cocina", on: true },
+];
+
+test("servidor: orden con ids validada (lista, strings acotados, máximo 40, vacía = no válida)", async () => {
+  const { lightCmd, MAX_IDS } = await load();
+  const c = lightCmd({ ids: ["c1", "c1", 5, "x".repeat(99)], on: false });
+  assert.deepEqual(c.ids, ["c1", "x".repeat(40)]);
+  assert.equal(c.target, "#ids", "una tablet antigua no lo confunde con «todas»");
+  assert.equal(lightCmd({ ids: [], on: true }), null);
+  assert.equal(lightCmd({ ids: [7, null], on: true }), null);
+  assert.equal(lightCmd({ ids: Array.from({ length: 300 }, (_, i) => "i" + i), on: true }).ids.length, MAX_IDS);
+  assert.equal(lightCmd({ ids: ["c1"] }), null, "sin acción no es una orden");
+  assert.deepEqual(lightCmd({ target: "Cocina", on: true }), { target: "Cocina", on: true }, "las órdenes de siempre no cambian");
+});
+
+test("servidor y nube de Shelly: con varios ids nunca enchufes; un solo enchufe por id sí", async () => {
+  const { resolveTargets, lightCmd } = await load();
+  const ids = (c) => resolveTargets(BULBS, c).map((b) => b.id);
+  assert.deepEqual(ids(lightCmd({ ids: ["c1", "p1", "p2"], on: false })), ["c1"]);
+  assert.deepEqual(ids(lightCmd({ ids: ["p1", "p2"], on: false })), [], "dos enchufes: ninguno");
+  assert.deepEqual(ids(lightCmd({ ids: ["p2"], on: false })), ["p2"], "un enchufe por id");
+  assert.deepEqual(ids({ target: "all", on: false }), ["c1", "c2"], "«todas» por nombre: solo luces (como antes)");
+  assert.deepEqual(ids({ target: "Cocina", on: false }), ["c1", "c2"], "habitación: solo luces");
+});

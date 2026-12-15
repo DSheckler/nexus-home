@@ -75,7 +75,8 @@ Runs entirely on Cloudflare's free tier. Built for Sweden (SMHI warnings, SE1–
   Equipos): watts × horas o kWh al año de lo siempre encendido; con eso y lo medido por los Shelly se estima el mes.
   **Plano vivo** (tablet): cada habitación lleva su candado; mantener presionado ~0,6 s la habitación, su candado o
   una luz desbloquea solo ese sector 30 s (teclado: tecla «L»). Cada luz muestra si contesta (verde) o «Sin conexión»
-  (rojo), con aviso y «Reintentar»; vuelve a verde sola. Diseño y tandas en `docs/plano-vivo.md`.
+  (rojo), con aviso y «Reintentar»; vuelve a verde sola. Casa tiene dos vistas, «Plano» y «Habitaciones» (tarjetas por
+  habitación, también en la hoja Luces y en el celular), con los mismos candados y reglas. Diseño y tandas en `docs/plano-vivo.md`.
   **Candados**: cada habitación y los enchufes tienen su propio candado (tablet, plano y celular), para no prender,
   apagar ni mover el brillo sin querer al deslizar. Todo parte bloqueado; «Desbloquear todo» los abre juntos y cada uno
   se vuelve a bloquear solo tras 30 s sin tocar nada. «Prender/Apagar todas» actúa solo en las habitaciones abiertas. Brillo y tono muestran su %
