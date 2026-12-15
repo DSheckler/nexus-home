@@ -6,6 +6,7 @@
 (function () {
   "use strict";
 
+  const DS = window.NexusDevState;
   let N = null, seq = 0, scanning = null, pollTimer = null, lastReport = "", lastPower = "", lastPowerAt = 0;
   const pending = new Map();
   const bridge = () => window.NexusAndroid && window.NexusAndroid.lightCommand ? window.NexusAndroid : null;
@@ -106,10 +107,10 @@
       if (found.length) {
         // Las que ya conocíamos y no contestaron esta vez se conservan (sin conexión) hasta la próxima
         const seen = new Set(found.map((b) => b.id));
-        const kept = bulbs.filter((b) => !seen.has(b.id)).map((b) => ({ ...b, off: true }));
+        const kept = bulbs.filter((b) => !seen.has(b.id)).map((b) => DS.markSeen({ ...b }, false));
         // La búsqueda no trae el contador de energía: se conserva el último leído
         const prev = new Map(bulbs.map((b) => [b.id, b]));
-        found.forEach((f) => { const o = prev.get(f.id); if (o && o.energy != null && f.energy == null) f.energy = o.energy; });
+        found.forEach((f) => { const o = prev.get(f.id); if (o && o.energy != null && f.energy == null) f.energy = o.energy; DS.markSeen(f, true); });
         bulbs = found.concat(kept).sort((a, b2) => a.id.localeCompare(b2.id));
         save(); changed();
       }
@@ -163,7 +164,9 @@
     if (c.schedule) return addSchedule(c.schedule);
     if (c.unschedule) return delSchedule(c.unschedule);
     if (!bulbs.length) await scan();
-    const list = targets(c.target, c.kind);
+    // ids: lista ya filtrada (p. ej. «todas» solo en sectores desbloqueados, nunca enchufes)
+    // Con varios ids los enchufes quedan fuera (nunca en grupo); un solo enchufe por id sí
+    const list = Array.isArray(c.ids) ? DS.idsTargets(bulbs, c.ids) : targets(c.target, c.kind);
     const what = c.kind === "plug" ? "el enchufe" : "la luz";
     if (!list.length) throw new Error(c.target && c.target !== "all" ? `No encuentro ${what} «${c.target}»` : c.kind === "plug" ? "Los enchufes se prenden y apagan de a uno" : "No encontré luces en la red");
     const args = {};
@@ -178,7 +181,13 @@
     const before = list.map((b) => b.on);
     if (args.on !== undefined) { list.forEach((b) => { b.on = args.on; }); redraw(); }
     const res = await Promise.allSettled(list.map((b) => setOne(b, args)));
-    list.forEach((b, i) => { if (res[i].status !== "fulfilled") b.on = before[i]; });
+    // Si falló, vuelve a como estaba. Se usa el aparato actual: una búsqueda en la red durante
+    // el reintento puede haber reemplazado la lista por copias.
+    list.forEach((b, i) => {
+      const cur = bulbs.find((x) => x.id === b.id) || b, ok = res[i].status === "fulfilled";
+      if (!ok) { b.on = before[i]; cur.on = before[i]; }
+      DS.markSeen(cur, ok);
+    });
     list.forEach((b, i) => {
       if (res[i].status !== "fulfilled") return;
       const cur = bulbs.find((x) => x.id === b.id);
@@ -193,15 +202,24 @@
     return { count: list.length - bad, failed: bad, on: args.on };
   }
 
-  // Estado real de cada una (por si alguien usó el interruptor o la app de Shelly)
-  async function poll() {
+  // Estado real de cada una (por si alguien usó el interruptor o la app de Shelly).
+  // Una sola consulta a la vez: si ya hay una en curso, las demás esperan esa misma
+  // (así dos consultas simultáneas no cuentan como dos fallas seguidas de un aparato).
+  let polling = null;
+  function poll() {
+    if (polling) return polling;
+    polling = pollOnce().finally(() => { polling = null; });
+    return polling;
+  }
+  async function pollOnce() {
     if (!bridge() || !bulbs.length || document.hidden) return;
     let lost = false;
     await Promise.all(bulbs.map(async (b) => {
       try {
         const s = await status(b);
-        b.on = !!s.output; b.brightness = s.brightness; b.ct = s.ct; b.power = s.apower || 0; if (s.aenergy && s.aenergy.total != null) b.energy = s.aenergy.total; b.off = false;
-      } catch { b.off = true; lost = true; }
+        b.on = !!s.output; b.brightness = s.brightness; b.ct = s.ct; b.power = s.apower || 0; if (s.aenergy && s.aenergy.total != null) b.energy = s.aenergy.total;
+        DS.markSeen(b, true);
+      } catch { DS.markSeen(b, false); if (b.off) lost = true; }
     }));
     // Si alguna no contesta (p. ej. la apagaron en el interruptor) se busca de nuevo, pero como mucho cada 10 min
     if (lost && Date.now() - lastRescan > 10 * 60 * 1000) { lastRescan = Date.now(); await scan().catch(() => {}); }
@@ -216,6 +234,24 @@
   }
   let lastEnergy = 0, lastRescan = 0, lastSched = 0;
 
+  // Reintento de un aparato sin conexión (botón «Reintentar»): consulta solo ese
+  async function retry(id) {
+    const b = bulbs.find((x) => x.id === id);
+    if (!b) return false;
+    if (!bridge()) { changed(); return false; }
+    b.connectivity = "checking"; redraw();
+    let ok = false;
+    try {
+      const s = await status(b);
+      b.on = !!s.output; b.brightness = s.brightness; b.ct = s.ct; b.power = s.apower || 0;
+      ok = true;
+    } catch { /* sigue sin contestar */ }
+    b.fails = ok ? 0 : Math.max(b.fails || 0, DS.FAILS_TO_OFFLINE - 1);
+    DS.markSeen(b, ok);
+    save(); changed();
+    return ok;
+  }
+
   async function rename(b, name) {
     await cmd(b.ip, "name", name);
     b.name = name.trim();
@@ -225,9 +261,9 @@
   // Avisa al servidor (para los celulares y la voz) solo si algo cambió
   function report(extra) {
     if (!N || !bridge()) return;
-    const list = bulbs.map((b) => ({ id: b.id, kind: b.kind || "light", name: b.name || "", room: roomOf(b), on: !!b.on, brightness: b.brightness || 0, ct: b.ct || 0, power: Math.round(b.power || 0), off: !!b.off }));
+    const list = bulbs.map((b) => ({ id: b.id, kind: b.kind || "light", name: b.name || "", room: roomOf(b), on: !!b.on, brightness: b.brightness || 0, ct: b.ct || 0, power: Math.round(b.power || 0), off: DS.connectivityOf(b) === "offline", connectivity: DS.connectivityOf(b), lastSeenAt: b.lastSeenAt || 0 }));
     // El consumo cambia a cada rato: si solo cambió eso, se avisa como mucho cada 30 s
-    const key = JSON.stringify(list.map((x) => ({ ...x, power: 0 })));
+    const key = JSON.stringify(list.map((x) => ({ ...x, power: 0, lastSeenAt: 0 })));
     const pw = list.map((x) => x.power).join(",");
     if (!extra && key === lastReport && (pw === lastPower || Date.now() - lastPowerAt < 30000)) return;
     lastReport = key; lastPower = pw; lastPowerAt = Date.now();
@@ -402,43 +438,46 @@
     return { msg: typeof u.enable === "boolean" ? (u.enable ? "Programación activada" : "Programación en pausa") : "Programación borrada" };
   }
 
+  // ---------- Habitaciones (roomsview.js) con los aparatos de la tablet ----------
+  // Mismo estado, candados y reglas que el plano: la orden va directo a los aparatos.
+  let energyCache = null;
+  function roomsAdapter() {
+    const fmt = (x) => Number(x || 0).toFixed(2).replace(".", ",");
+    return {
+      devices: () => bulbs,
+      roomOf: (d) => roomOf(d),
+      locks,
+      // Si todas fallan, apply() lanza el error de siempre; si fallan algunas, se dice cuántas.
+      // settled: los datos ya quedaron como están (las que fallaron volvieron atrás).
+      send: async (cmd) => {
+        const r = await apply(cmd);
+        const msg = r && r.failed ? DS.partialMessage(r.count + r.failed, r.failed) : "";
+        return { settled: true, msg: msg ? msg + " Las que no respondieron quedaron como estaban." : "" };
+      },
+      retryLabel: "Reintentar",
+      // Aquí sí se consulta directo al aparato
+      retry: async (id) => {
+        const b = bulbs.find((x) => x.id === id) || {};
+        const name = b.name || (isPlug(b) ? "El enchufe" : "La luz");
+        const ok = await retry(id);
+        return ok ? { ok, msg: `${name} volvió a responder.` } : { ok, msg: `${name} sigue sin responder. Revisa el interruptor de pared o el Wi-Fi.` };
+      },
+      note: (d) => (energyCache && energyCache.bulbs && energyCache.bulbs[d.id] ? `${fmt(energyCache.bulbs[d.id].kr)} kr este mes` : ""),
+      subscribe: (fn) => { listeners.push(fn); },
+    };
+  }
+
   // ---------- hoja «Luces» ----------
   function open() {
     const h = N.h;
     const status = h("p", { class: "sheet-sub lights-state" }, bulbs.length ? "" : "Buscando luces en la red…");
-    const box = h("div", { class: "lights-list" });
+    const box = h("div", { class: "lights-rooms" });
     const use = h("div", { class: "lights-energy" });
-    // Candado de cada habitación y de los enchufes, por separado; «Todo» abre o cierra todos juntos
-    const lockHint = h("span", { class: "lock-hint" });
-    const allLock = h("button", { class: "btn lock-btn", type: "button", onclick: () => { anyLocked() ? unlockAll() : lockAll(); } });
-    const lockBar = h("div", { class: "lock-bar" }, allLock, lockHint);
-    const say = (msg) => { lockHint.textContent = msg; lockBar.classList.remove("nudge"); void lockBar.offsetWidth; lockBar.classList.add("nudge"); };
-    const paintTop = () => {
-      const some = anyLocked();
-      allLock.classList.toggle("open", !some);
-      allLock.innerHTML = N.ICON[some ? "lock" : "unlock"] + `<span>${some ? "Desbloquear todo" : "Bloquear todo"}</span>`;
-      lockHint.textContent = some ? "Cada habitación y los enchufes tienen su candado. Se vuelven a bloquear solos tras 30 s sin tocar nada." : "Todo desbloqueado. Se bloquea solo tras 30 s sin tocar nada.";
-    };
-    watchLock(lockBar, () => { paintTop(); if (box.isConnected) draw(); });
-    // Toque sobre una zona bloqueada: aviso en vez de cambiar
-    box.addEventListener("click", (e) => {
-      const z = e.target.closest && e.target.closest("[data-lock]");
-      if (!z || !e.target.closest("button, input") || e.target.closest(".lock-btn")) return;
-      const k = z.dataset.lock;
-      if (k === "*") return;
-      if (isLocked(k)) { e.preventDefault(); e.stopPropagation(); say(`${z.dataset.lockName} está bloqueado: toca su candado primero.`); }
-      else touchLock(k);
-    }, true);
-    box.addEventListener("input", (e) => { const z = e.target.closest && e.target.closest("[data-lock]"); if (z) touchLock(z.dataset.lock); }, true);
-    let touching = 0;
-    const onRange = (e) => e.target.closest && e.target.closest('input[type="range"]');
-    box.addEventListener("pointerdown", (e) => { if (onRange(e)) touching = Date.now() + 60000; });
-    box.addEventListener("pointerup", (e) => { touching = onRange(e) ? Date.now() + 1500 : 0; });
-    box.addEventListener("pointercancel", () => { touching = Date.now() + 1500; });
-    let energy = null;
     const fmt = (x, d) => Number(x || 0).toFixed(d).replace(".", ",");
     function drawUse() {
-      const w = watts();
+      if (!use.isConnected && use.dataset.drawn) return false;
+      use.dataset.drawn = "1";
+      const w = watts(), energy = energyCache;
       const cell = (k, v, sub) => h("div", {}, h("small", {}, k), h("b", {}, v), ...(sub ? [h("small", {}, sub)] : []));
       use.replaceChildren(
         cell("Ahora", `${fmt(w, 0)} W`, plugsOnly().length ? "luces y enchufes" : "en vivo"),
@@ -446,93 +485,19 @@
         cell("Este mes", energy ? `${fmt(energy.month.kr, 2)} kr` : "—", energy ? `${fmt(energy.month.kwh, 2)} kWh` : ""),
         ...(energy && energy.prev ? [cell("Mes pasado", `${fmt(energy.prev.kr, 2)} kr`, `${fmt(energy.prev.kwh, 2)} kWh`)] : []));
     }
-    N.api("/api/lights").then((r) => { energy = r.energy || null; drawUse(); draw(); }).catch(() => {});
-    const act = (c, msg) => async (e) => {
-      const el = e && e.currentTarget; if (el) el.disabled = true;
-      try { await apply(c); status.textContent = msg || ""; }
-      catch (err) { status.textContent = err.message; }
-      if (el) el.disabled = false;
-    };
-    function draw() {
-      drawUse();
-      const gs = groups();
-      // «Prender/Apagar todas» actúa solo en las habitaciones desbloqueadas
-      const openGs = gs.filter((g) => !isLocked(groupKey(g.name)));
-      const allTo = (v) => async (e) => {
-        if (!openGs.length) return say("Desbloquea primero las habitaciones que quieras cambiar.");
-        const el = e.currentTarget; el.disabled = true;
-        try {
-          if (openGs.length === gs.length) await apply({ target: "all", on: v });
-          else { openGs.forEach((x) => touchLock(groupKey(x.name))); await Promise.all(openGs.map((g) => g.name === "Sin nombre" ? Promise.all(g.bulbs.map((b) => apply({ target: b.id, on: v }))) : apply({ target: g.name, on: v }))); }
-          status.textContent = "";
-        } catch (err) { status.textContent = err.message; }
-        el.disabled = false;
-      };
-      const part = openGs.length && openGs.length < gs.length ? ` (${openGs.length})` : "";
-      box.replaceChildren(
-        h("div", { class: "lights-all" + (openGs.length ? "" : " shut") },
-          h("button", { class: "btn primary", type: "button", onclick: allTo(true) }, "Prender todas" + part),
-          h("button", { class: "btn", type: "button", onclick: allTo(false) }, "Apagar todas" + part)),
-        ...gs.map((g) => {
-          const on = g.bulbs.filter((b) => b.on && !b.off).length, n = g.bulbs.length;
-          const ref = g.bulbs.find((b) => b.on) || g.bulbs[0];
-          const target = g.name === "Sin nombre" ? g.bulbs[0].id : g.name;
-          const multiTarget = g.name === "Sin nombre" ? null : g.name;
-          const bri = h("input", { type: "range", min: "1", max: "100", value: String(ref.brightness || 100), list: "ticks100", "aria-label": "Brillo " + g.name });
-          const ct = h("input", { class: "ct", type: "range", min: "2700", max: "6500", step: "100", value: String(ref.ct || 2700), list: "ticksCt", "aria-label": "Tono " + g.name });
-          const briV = h("b", { class: "light-val" }), ctV = h("b", { class: "light-val" });
-          const paintV = () => { briV.textContent = bri.value + " %"; ctV.textContent = warmPct(ct.value) + " % cálida"; bri.setAttribute("aria-valuetext", bri.value + " %"); ct.setAttribute("aria-valuetext", warmPct(ct.value) + " % cálida"); };
-          bri.addEventListener("input", paintV); ct.addEventListener("input", paintV); paintV();
-          // Apagada: la ampolleta no guarda el ajuste, así que los controles esperan a que se prenda
-          if (!on) { bri.disabled = true; ct.disabled = true; briV.textContent = "—"; ctV.textContent = "—"; }
-          const send = (args) => multiTarget ? apply({ target: multiTarget, ...args }) : Promise.all(g.bulbs.map((b) => apply({ target: b.id, ...args })));
-          // Mover el brillo o el tono no prende una luz apagada: solo deja el ajuste listo
-          bri.addEventListener("change", () => send({ brightness: Number(bri.value), stay: true }).catch((e) => { status.textContent = e.message; }));
-          ct.addEventListener("change", () => send({ ct: Number(ct.value), stay: true }).catch((e) => { status.textContent = e.message; }));
-          const k = groupKey(g.name), shut = isLocked(k);
-          return h("div", { class: "light-row" + (on ? " on" : "") + (shut ? " locked" : ""), "data-lock": k, "data-lock-name": g.name, style: "--zc:" + zoneColor(g.name) },
-            h("div", { class: "light-head" },
-              zoneLock(k, g.name),
-              h("span", { class: "ic", html: N.ICON.bulb }),
-              h("div", { class: "light-name" }, h("b", {}, g.name),
-                h("small", {}, (n === 1 ? (on ? `Encendida · ${ref.brightness} %` : (g.bulbs[0].off ? "Sin conexión" : "Apagada")) : `${on} de ${n} encendidas`)
-                  + (energy && energy.bulbs ? ` · ${fmt(g.bulbs.reduce((t, b) => t + ((energy.bulbs[b.id] || {}).kr || 0), 0), 2)} kr este mes` : ""))),
-              h("button", { class: "btn light-toggle" + (on ? " primary" : ""), type: "button",
-                onclick: () => send({ on: !on }).then(() => { status.textContent = ""; }).catch((e) => { status.textContent = e.message; }) }, on ? "Apagar" : "Prender")),
-            n > 1 ? h("div", { class: "light-bulbs" }, ...g.bulbs.map((b) => {
-              const lbl = fold(b.name).startsWith(fold(g.name)) ? b.name.slice(g.name.length).trim() || b.name : b.name || "?";
-              return h("button", { class: "light-chip" + (b.on && !b.off ? " on" : ""), type: "button", title: b.name,
-                onclick: () => apply({ target: b.id, on: !b.on }).catch((e) => { status.textContent = e.message; }) }, lbl);
-            })) : null,
-            h("label", { class: "light-slider" + (on ? "" : " idle") }, h("span", {}, "Brillo"), bri, briV),
-            h("label", { class: "light-slider" + (on ? "" : " idle") }, h("span", {}, "Cálida"), ct, h("span", {}, "Fría"), ctV),
-            on ? null : h("small", { class: "light-idle" }, "Prende la luz para ajustar el brillo y el tono."));
-        }),
-        ...(plugsOnly().length ? [h("div", { class: "lights-sub" }, zoneLock(PLUGS, "Enchufes"), h("h3", {}, "Enchufes"))] : []),
-        ...plugsOnly().sort((a, b) => (a.name || "").localeCompare(b.name || "", "es", { numeric: true })).map((b) => {
-          const on = b.on && !b.off;
-          const kr = energy && energy.bulbs && energy.bulbs[b.id] ? ` · ${fmt(energy.bulbs[b.id].kr, 2)} kr este mes` : "";
-          return h("div", { class: "light-row plug" + (on ? " on" : "") + (isLocked(PLUGS) ? " locked" : ""), "data-lock": PLUGS, "data-lock-name": "Enchufes", style: "--zc:" + PLUG_COLOR },
-            h("div", { class: "light-head" },
-              h("span", { class: "ic", html: N.ICON.plug }),
-              h("div", { class: "light-name" }, h("b", {}, b.name || "Enchufe sin nombre"),
-                h("small", {}, (b.off ? "Sin conexión" : on ? `Encendido · ${fmt(b.power, 0)} W` : "Apagado") + kr)),
-              h("button", { class: "btn light-toggle" + (on ? " primary" : ""), type: "button", disabled: b.off,
-                onclick: act({ target: b.id, on: !on }) }, on ? "Apagar" : "Prender")));
-        }),
-      );
-    }
+    N.api("/api/lights").then((r) => { energyCache = r.energy || null; redraw(); }).catch(() => {});
     const tools = h("div", { class: "sheet-tools lights-foot" },
       window.NexusUsageChart ? h("button", { class: "btn ghost", type: "button", onclick: openUsage }, "Consumo") : null,
       hasRpc() ? h("button", { class: "btn ghost", type: "button", onclick: () => openSchedules() }, "Programar") : null,
       h("button", { class: "btn ghost", type: "button", onclick: openSetup }, plugsOnly().length ? "Nombrar" : "Nombrar ampolletas"),
       window.NexusHome.openHouse ? h("button", { class: "btn ghost", type: "button", onclick: () => window.NexusHome.openHouse() }, "Ver en el plano") : null,
       h("button", { class: "btn ghost", type: "button", onclick: () => { status.textContent = "Buscando luces en la red…"; scan().then(() => { status.textContent = `Encontré ${bulbs.length} luces.`; }).catch((e) => { status.textContent = e.message; }); } }, "Buscar de nuevo"));
-    listeners.push(() => { if (!box.isConnected) return false; if (Date.now() < touching) { drawUse(); return; } draw(); });
+    listeners.push(drawUse);
     lockAll();
-    draw();
-    window.NexusHome.openSheet(plugsOnly().length ? "Luces y enchufes" : "Luces", tools, status, use, lockBar, box, ticks());
-    // Consumo en vivo: mientras la hoja está abierta se lee cada 5 s
+    drawUse();
+    window.NexusHome.openSheet(plugsOnly().length ? "Luces y enchufes" : "Luces", tools, status, use, box, ticks());
+    window.NexusRooms.mount(box, roomsAdapter(), { empty: "Todavía no hay luces. Se buscan solas en la red." });
+    // Consumo y estado en vivo: mientras la hoja está abierta se lee cada 5 s
     const live = setInterval(() => { if (!box.isConnected) return clearInterval(live); poll().catch(() => {}); }, 5000);
     if (!bulbs.length) scan().then(() => { status.textContent = bulbs.length ? "" : "No encontré luces. ¿Están conectadas al Wi-Fi?"; }).catch((e) => { status.textContent = e.message; });
     else poll();
@@ -586,20 +551,14 @@
   // ---------- candados: evitan cambios sin querer al revisar o deslizar ----------
   // Uno por habitación y otro para los enchufes. Todo parte bloqueado; cada candado se
   // vuelve a cerrar solo tras 30 s sin tocar nada en esa zona.
-  const PLUGS = "enchufes";
-  // Un color por lugar (el mismo en el plano, su candado y el celular); los enchufes tienen el suyo
-  const ZONE_COLORS = { "salon": "#7f8a96", "cocina": "#d9822b", "dormitorio 1": "#4f86e0", "dormitorio 2": "#8e62d0", "recibidor": "#3fa88c", "bano": "#2fa3c7" };
-  const SPARE = ["#c75b7a", "#8a9a3b", "#b8873a", "#4fa7a0", "#a06bb5"];
-  const PLUG_COLOR = "#e0457b";
-  function zoneColor(name) {
-    const f = fold(name || "");
-    if (ZONE_COLORS[f]) return ZONE_COLORS[f];
-    let hsh = 0; for (const ch of f) hsh = (hsh * 31 + ch.charCodeAt(0)) >>> 0;
-    return SPARE[hsh % SPARE.length];
-  }
-  const groupKey = (name) => "room:" + fold(name || "Sin nombre");
-  const keyOf = (b) => isPlug(b) ? PLUGS : groupKey(roomOf(b) || (b.name || "").trim() || "Sin nombre");
-  const unlocked = new Map(); // zona → temporizador
+  const PLUGS = DS.PLUGS;
+  // Un color por lugar (el mismo en el plano, Habitaciones y el celular): devstate.js
+  const PLUG_COLOR = DS.PLUG_COLOR;
+  const zoneColor = DS.zoneColor;
+  const groupKey = DS.roomKey;
+  // Sector de cada aparato: el mismo cálculo en el plano, Habitaciones y el celular (devstate.js)
+  const keyOf = (b) => DS.sectorOf(b, roomOf);
+  const locks = DS.SectorLocks({ ttl: 30000 });
   const lockWatch = [];
   // Avisa a un elemento cuando cambia un candado; se olvida cuando ya no está en pantalla
   function watchLock(el, fn) {
@@ -609,29 +568,9 @@
     fn();
   }
   function fireLocks() { for (let i = lockWatch.length - 1; i >= 0; i--) { const w = lockWatch[i]; if (w.gone()) lockWatch.splice(i, 1); else w.fn(); } }
-  const isLocked = (k) => !unlocked.has(k);
-  const arm = (k) => { clearTimeout(unlocked.get(k)); unlocked.set(k, setTimeout(() => setLock(k, true), 30000)); };
-  function setLock(k, shut) {
-    if (shut) { clearTimeout(unlocked.get(k)); unlocked.delete(k); } else arm(k);
-    fireLocks();
-  }
-  const touchLock = (k) => { if (unlocked.has(k)) arm(k); };
-  const zones = () => [...groups().map((g) => groupKey(g.name)), ...(plugsOnly().length ? [PLUGS] : [])];
-  const anyLocked = () => zones().some(isLocked);
-  function lockAll() { for (const t of unlocked.values()) clearTimeout(t); unlocked.clear(); fireLocks(); }
-  function unlockAll() { for (const k of zones()) arm(k); fireLocks(); }
-  // Candado de una zona (botón redondo con el ícono)
-  function zoneLock(k, name, withName) {
-    const shut = isLocked(k);
-    const b = N.h("button", { class: "btn lock-btn zone" + (shut ? "" : " open") + (withName ? " named" : ""), type: "button",
-      style: "--zc:" + (k === PLUGS ? PLUG_COLOR : zoneColor(name)),
-      "aria-pressed": shut ? "false" : "true", "aria-label": (shut ? "Desbloquear " : "Bloquear ") + name,
-      html: N.ICON[shut ? "lock" : "unlock"],
-      onclick: (e) => { e.stopPropagation(); setLock(k, !shut); } });
-    if (withName) b.append(N.h("span", {}, name));
-    return b;
-  }
-
+  locks.subscribe(fireLocks);
+  const isLocked = (k) => locks.isLocked(k);
+  const lockAll = () => locks.lockAll();
   // ---------- hoja «Programar» ----------
   function openSchedules() {
     const h = N.h;
@@ -713,51 +652,148 @@
     return { pos, W, H, trayH };
   }
 
+  // Candado dibujado dentro del plano (mismo trazo que el ícono de la app, en 24×24)
+  function lockGlyph(shut) {
+    const g = sv("svg", { x: -1.7, y: -1.75, width: 3.4, height: 3.4, viewBox: "0 0 24 24", class: "lock-glyph", "aria-hidden": "true" });
+    g.append(sv("rect", { x: 5.5, y: 10.5, width: 13, height: 10, rx: 2 }),
+      sv("path", { d: shut ? "M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" : "M8.5 10.5V8a3.5 3.5 0 0 1 6.8-1.2" }));
+    return g;
+  }
+  const HOLD_MS = 600;
+
   // Vista del plano con las luces. onSave(plan) guarda las posiciones.
+  // Sin fila de candados: cada habitación lleva el suyo. Mantener presionado (~0,6 s) la habitación,
+  // su candado o una luz desbloquea solo ese sector 30 s; usarlo renueva el plazo.
   function planView(plan, onSave) {
     const h = N.h;
     savePlan(plan);
-    let edit = false;
+    let edit = false, holding = false, tempHint = 0;
     const wrap = h("div", { class: "plan-wrap" });
-    const hint = h("p", { class: "sheet-sub plan-hint" });
+    const hint = h("p", { class: "sheet-sub plan-hint", "aria-live": "polite" });
+    const note = h("div", { class: "plan-note", role: "status", "aria-live": "polite", hidden: true });
     const editBtn = h("button", { class: "btn ghost", type: "button" });
-    editBtn.addEventListener("click", () => { edit = !edit; draw(); });
+    editBtn.addEventListener("click", () => { edit = !edit; note.hidden = true; draw(); });
+    const say = (msg) => { hint.textContent = msg; tempHint = Date.now() + 5000; };
+    const sectorName = (k) => k === PLUGS ? "Los enchufes" : ((plan.rooms || []).find((r) => groupKey(r.name) === k) || {}).name || "Ese sector";
+    const unlockSector = (k) => {
+      locks.unlock(k);
+      if (navigator.vibrate) { try { navigator.vibrate(15); } catch { /* */ } }
+      say(`${sectorName(k)}: desbloqueado 30 s. Toca una luz para prenderla o apagarla.`);
+    };
+    const lockedMsg = (k) => `${sectorName(k)} ${k === PLUGS ? "están bloqueados" : "está bloqueado"}. ${k === PLUGS ? "Mantén presionado un enchufe" : "Mantén presionada la habitación, su candado o una luz"} para desbloquear.`;
+    const progress = (el) => (on) => { holding = on; el.classList.toggle("holding", on); };
+
+    // Aviso de aparato sin conexión, con reintento
+    function showOffline(b) {
+      const name = b.name || (isPlug(b) ? "El enchufe" : "La luz");
+      const msg = h("span", {}, DS.offlineMessage(name));
+      const again = h("button", { class: "btn", type: "button" }, "Reintentar");
+      const close = h("button", { class: "btn ghost", type: "button", "aria-label": "Cerrar aviso" }, "Cerrar");
+      again.addEventListener("click", async () => {
+        again.disabled = true; again.textContent = "Comprobando…";
+        const ok = await retry(b.id).catch(() => false);
+        again.disabled = false; again.textContent = "Reintentar";
+        msg.textContent = ok ? `${name} volvió a responder.` : `${name} sigue sin responder. Revisa el interruptor de pared o el Wi-Fi.`;
+        if (ok) setTimeout(() => { note.hidden = true; }, 2500);
+      });
+      close.addEventListener("click", () => { note.hidden = true; });
+      note.replaceChildren(h("span", { class: "plan-note-dot", "aria-hidden": "true" }), msg, again, close);
+      note.hidden = false;
+      again.focus({ preventScroll: true });
+    }
+
+    function paintHint() {
+      if (Date.now() < tempHint) return;
+      const open = locks.openKeys().map(sectorName);
+      hint.textContent = !bulbs.length ? "Todavía no hay luces. Se buscan solas en la red." :
+        edit ? "Arrastra cada luz a su lugar; tócala para que parpadee. Si no tiene nombre, toma el de la habitación." :
+          open.length ? `Desbloqueado: ${open.join(", ")}. Se bloquea solo tras 30 s sin usarlo.` :
+            "Mantén presionada una habitación, su candado o una luz para desbloquear ese sector 30 s.";
+    }
 
     function draw() {
       const { pos, W, H, trayH } = layout(plan);
-      const svg = sv("svg", { viewBox: `0 0 ${W} ${H + trayH}`, class: "plan" + (edit ? " editing" : ""), role: "img", "aria-label": "Plano de la casa con las luces" });
+      const svg = sv("svg", { viewBox: `0 0 ${W} ${H + trayH}`, class: "plan" + (edit ? " editing" : ""), role: "group", "aria-label": "Plano de la casa con las luces" });
       // Al ubicar luces el dedo arrastra la luz, no desplaza la hoja (si no, Android cancela el arrastre)
       svg.addEventListener("touchstart", (e) => { if (edit && e.target.closest && e.target.closest(".lamp")) e.preventDefault(); }, { passive: false });
       svg.addEventListener("touchmove", (e) => { if (edit) e.preventDefault(); }, { passive: false });
       for (const r of plan.rooms || []) {
-        const col = zoneColor(r.name);
-        svg.append(sv("rect", { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.8, class: "room", style: `fill:${col}22;stroke:${col}` }));
-        svg.append(sv("text", { x: r.x + 1.6, y: r.y + 3.4, class: "room-name", style: `fill:${col}` }, r.name));
+        const col = zoneColor(r.name), k = groupKey(r.name), shut = isLocked(k);
+        const rg = sv("g", { class: "room-g " + (shut ? "locked" : "open"), style: "--zc:" + col });
+        rg.append(sv("rect", { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.8, class: "room", style: `fill:${col}${shut ? "1a" : "33"};stroke:${col}` }),
+          sv("text", { x: r.x + 1.6, y: r.y + 3.4, class: "room-name", style: `fill:${col}` }, r.name));
+        const hasLights = lightsOnly().some((b) => roomOf(b) === r.name);
+        if (!edit && hasLights) {
+          // Candado dentro de la habitación, arriba a la derecha
+          const lk = sv("g", { class: "room-lock", transform: `translate(${r.x + r.w - 3.4} ${r.y + 3.4})`, role: "button", tabindex: "0",
+            "aria-label": `${r.name}: ${shut ? "bloqueado. Mantén presionado o pulsa L para desbloquear 30 segundos" : "desbloqueado. Toca para bloquear"}` });
+          lk.append(sv("circle", { r: 3.6, class: "hit" }), sv("circle", { r: 2.5, class: "lock-bg" }), sv("circle", { r: 2.5, class: "hold-ring", pathLength: 100 }), lockGlyph(shut));
+          DS.pressable(lk, { ms: HOLD_MS, enabled: () => !edit, onProgress: progress(lk), onHold: () => unlockSector(k),
+            onTap: (e) => { if (!isLocked(k)) { locks.lock(k); say(`${r.name}: bloqueado.`); } else if (e.type === "keydown") unlockSector(k); else say(lockedMsg(k)); } });
+          // La habitación entera también se puede mantener presionada
+          DS.pressable(rg, { ms: HOLD_MS, enabled: () => !edit, onProgress: progress(lk), onHold: () => unlockSector(k),
+            onTap: () => { if (isLocked(k)) say(lockedMsg(k)); else { locks.touch(k); say(`${r.name}: desbloqueado. Toca una luz.`); } } });
+          rg.append(lk);
+        }
+        svg.append(rg);
       }
       if (trayH) svg.append(sv("text", { x: 2, y: H + 3.6, class: "room-name" }, edit ? "Sin ubicar: arrástralas a su lugar" : "Sin ubicar"));
       bulbs.forEach((b, i) => {
         const p = pos.get(b.id);
         if (!p) return;
         const room = p.tray ? null : roomAt(plan, p.x, p.y);
-        // Nombre solo si no es el de la habitación (o el número al ubicarlas)
+        const v = DS.view(b);
         // Solo lo que distingue a la ampolleta dentro de su habitación («2» en «Cocina 2»)
         const label = edit ? String(i + 1) : !b.name ? String(i + 1) : room && fold(b.name).startsWith(fold(room.name)) ? b.name.slice(room.name.length).trim() : b.name;
-        const g = sv("g", { class: "lamp" + (isPlug(b) ? " plug" : "") + (b.on && !b.off ? " on" : "") + (b.off ? " off" : ""), transform: `translate(${p.x} ${p.y})`, role: "button", tabindex: "0", "aria-label": (b.name || "Ampolleta " + (i + 1)) + (b.on ? ", prendida" : ", apagada"),
+        const k = keyOf(b), shut = isLocked(k);
+        const g = sv("g", { class: "lamp " + v.cls + (isPlug(b) ? " plug" : "") + (v.isOn && v.canControl ? " on" : "") + (v.connectivity === "offline" ? " off" : "") + (shut ? " locked" : ""),
+          transform: `translate(${p.x} ${p.y})`, role: "button", tabindex: "0",
+          "aria-label": `${b.name || "Ampolleta " + (i + 1)}, ${v.text}${shut && !edit ? ", bloqueado" : ""}`,
           style: "--zc:" + (isPlug(b) ? PLUG_COLOR : zoneColor(room ? room.name : roomOf(b))) });
         // Zona de toque más grande que el dibujo, para que sea fácil acertarle con el dedo
-        g.append(sv("circle", { r: 5.5, class: "hit" }), sv("circle", { r: 4.2, class: "halo" }), sv("circle", { r: 2.2, class: "dot" }));
+        g.append(sv("circle", { r: 5.5, class: "hit" }), sv("circle", { r: 4.2, class: "halo" }), sv("circle", { r: 4.8, class: "hold-ring", pathLength: 100 }));
+        if (v.connectivity === "offline") g.append(sv("circle", { r: 3.3, class: "off-ring" }));
+        g.append(sv("circle", { r: 2.2, class: "dot" }));
+        // Insignia de conexión: verde si contesta, roja con «!» si no, gris mientras se comprueba
+        if (!edit && v.connectivity !== "unknown") {
+          const badge = sv("g", { class: "conn-badge", transform: "translate(2.3 -2.3)", "aria-hidden": "true" });
+          badge.append(sv("circle", { r: 1.15 }));
+          if (v.connectivity === "offline") badge.append(sv("text", { y: 0.62, class: "conn-mark" }, "!"));
+          g.append(badge);
+        }
         if (label) g.append(sv("text", { y: 6.4, class: "lamp-name" }, label));
+        if (!edit && (v.connectivity === "offline" || v.connectivity === "checking")) g.append(sv("text", { y: 8.6, class: "lamp-state" }, v.text));
         attach(g, svg, b, p, H);
+        DS.pressable(g, { ms: HOLD_MS, enabled: () => !edit, onProgress: progress(g), onHold: () => unlockSector(k),
+          onTap: () => tapLamp(b) });
         svg.append(g);
       });
       editBtn.textContent = edit ? "Listo" : "Ubicar luces";
-      hint.textContent = !bulbs.length ? "Todavía no hay luces. Se buscan solas en la red." :
-        edit ? "Arrastra cada luz a su lugar; tócala para que parpadee. Si no tiene nombre, toma el de la habitación." :
-          anyLocked() ? "Abre el candado de una habitación para prender o apagar sus luces desde el plano." : "Toca una luz para prenderla o apagarla.";
-      const locks = edit ? null : h("div", { class: "plan-locks" },
-        ...groups().map((g) => zoneLock(groupKey(g.name), g.name, true)),
-        ...(plugsOnly().length ? [zoneLock(PLUGS, "Enchufes", true)] : []));
-      wrap.replaceChildren(h("div", { class: "plan-top" }, hint, editBtn), locks || "", svg);
+      paintHint();
+      // Los enchufes no son una habitación: su candado va junto a las herramientas del plano
+      const plugLock = !edit && plugsOnly().length ? (() => {
+        const shut = isLocked(PLUGS);
+        const btn = h("button", { class: "btn lock-btn zone named plug-lock" + (shut ? "" : " open"), type: "button", style: "--zc:" + PLUG_COLOR,
+          "aria-label": shut ? "Enchufes bloqueados. Mantén presionado o pulsa L para desbloquear 30 segundos" : "Enchufes desbloqueados. Toca para bloquear",
+          html: N.ICON[shut ? "lock" : "unlock"] });
+        btn.append(h("span", {}, "Enchufes"));
+        DS.pressable(btn, { ms: HOLD_MS, onProgress: progress(btn), onHold: () => unlockSector(PLUGS),
+          onTap: (e) => { if (!isLocked(PLUGS)) { locks.lock(PLUGS); say("Enchufes: bloqueados."); } else if (e.type === "keydown") unlockSector(PLUGS); else say(lockedMsg(PLUGS)); } });
+        return btn;
+      })() : null;
+      wrap.replaceChildren(h("div", { class: "plan-top" }, hint, plugLock || "", editBtn), note, svg);
+    }
+
+    function tapLamp(b) {
+      if (edit) return;
+      const v = DS.view(b);
+      if (v.connectivity === "offline") return showOffline(b);
+      const k = keyOf(b);
+      if (isLocked(k)) return say(lockedMsg(k));
+      locks.touch(k);
+      // apply() muestra el cambio al instante y, si la orden falla, vuelve la luz a como estaba
+      // (no se cambia b.on aquí: si no, el «antes» que guarda apply ya sería el valor nuevo)
+      apply({ target: b.id, on: !b.on }).catch((err) => { say(err.message); draw(); });
     }
 
     function attach(g, svg, b, p, H) {
@@ -792,21 +828,14 @@
         } catch (err) { N.toast(err.message); }
         draw();
       });
-      g.addEventListener("click", () => {
-        if (edit) return;
-        const k = keyOf(b);
-        if (isLocked(k)) { N.toast(`${isPlug(b) ? "Los enchufes están bloqueados" : (roomOf(b) || b.name || "Esa luz") + " está bloqueado"}: toca su candado primero`); return; }
-        touchLock(k);
-        if (b.off) return N.toast("Esa luz no responde");
-        b.on = !b.on; draw();
-        apply({ target: b.id, on: b.on }).catch((err) => { N.toast(err.message); });
-      });
     }
 
-    listeners.push(() => { if (!wrap.isConnected) return false; if (!edit) draw(); });
-    lockAll();
+    // No se redibuja mientras el dedo mantiene presionado (se perdería el progreso)
+    listeners.push(() => { if (!wrap.isConnected) return false; if (!edit && !holding) draw(); });
     draw();
-    watchLock(wrap, () => { if (!edit) draw(); });
+    watchLock(wrap, () => { if (!edit && !holding) draw(); });
+    // Con el plano abierto el estado se consulta cada 5 s: una luz que vuelve a la red pasa sola a verde
+    const live = setInterval(() => { if (!wrap.isConnected) return clearInterval(live); if (!document.hidden) poll().catch(() => {}); }, 5000);
     return wrap;
   }
 
@@ -821,5 +850,5 @@
   }
   function loadPlan() { N.api("/api/floorplan").then((r) => { if (r && r.plan) { savePlan(r.plan); changed(); } }).catch(() => {}); }
 
-  window.NexusLights = { init, planView, renumber, roomOf, done, scan, apply, poll, open, fromVoice, fromPhone, groups, onCount, watts, loadSchedules, schedules: () => schedList.slice(), plugs: plugsOnly, list: () => bulbs.slice(), available: () => !!bridge() };
+  window.NexusLights = { init, planView, retry, roomsAdapter, lockAll, locks, renumber, roomOf, done, scan, apply, poll, open, fromVoice, fromPhone, groups, onCount, watts, loadSchedules, schedules: () => schedList.slice(), plugs: plugsOnly, list: () => bulbs.slice(), available: () => !!bridge() };
 })();

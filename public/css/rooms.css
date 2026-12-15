@@ -1,0 +1,85 @@
+/* NEXUS Home - vista «Habitaciones» (tablet y celular). Tamaños en em: cada página fija el tamaño base. */
+.rv { --rv-ok: #2fb36b; --rv-bad: #e5484d; --rv-wait: #8a919b; --rv-on: #ffc65c; --rv-card: var(--panel, #fff); --rv-line: var(--line, rgba(0,0,0,.1)); --rv-ink: var(--text, #17181b); --rv-muted: var(--muted, #6c7076); }
+.rv-top { display: flex; flex-wrap: wrap; gap: .6em; align-items: center; margin-bottom: .6em; }
+.rv-top .rv-btn.ghost { margin-left: auto; }
+.rv-status { margin: 0 0 .8em; color: var(--rv-muted); font-size: .9em; min-height: 1.3em; }
+.rv-btn { font: inherit; font-size: .95em; min-height: 2.9em; padding: 0 1.1em; border-radius: 1.45em; border: 1px solid var(--rv-line); background: var(--rv-card); color: var(--rv-ink); cursor: pointer; }
+.rv-btn.primary { background: var(--rv-ink); color: var(--bg, #fff); border-color: var(--rv-ink); font-weight: 600; }
+.rv-btn.ghost { background: transparent; }
+.rv-btn.small { min-height: 2.6em; padding: 0 .9em; font-size: .88em; }
+.rv-btn.muted { opacity: .55; }
+.rv-btn:focus-visible, .rv-lock:focus-visible, .rv-tile:focus-visible, .rv input:focus-visible { outline: .18em solid var(--rv-ink); outline-offset: .15em; }
+
+.rv-note { display: flex; flex-wrap: wrap; align-items: center; gap: .6em; padding: .7em .9em; margin-bottom: .8em; border-radius: .9em; border: .12em solid color-mix(in srgb, var(--rv-bad) 55%, transparent); background: color-mix(in srgb, var(--rv-bad) 10%, transparent); }
+.rv-note[hidden] { display: none; }
+.rv-note-txt { flex: 1 1 14em; }
+.rv-note-dot { width: .8em; height: .8em; border-radius: 50%; background: var(--rv-bad); flex: none; }
+
+.rv-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 21em), 1fr)); gap: .9em; }
+.rv-card { position: relative; min-width: 0; background: var(--rv-card); border: 1px solid var(--rv-line); border-left: .35em solid var(--zc); border-radius: 1.2em; padding: .9em 1em 1em; }
+.rv-card.lit { background: color-mix(in srgb, var(--rv-card) 90%, var(--rv-on)); }
+.rv-card.holding { box-shadow: 0 0 0 .2em var(--zc); }
+.rv-head { display: flex; align-items: center; gap: .6em; }
+.rv-title { flex: 1; min-width: 0; }
+.rv-title h3 { margin: 0; font-size: 1.1em; font-weight: 600; color: var(--zc); }
+.rv-sum { margin: .15em 0 0; font-size: .85em; color: var(--rv-muted); }
+
+/* Candado dentro de la tarjeta: objetivo táctil grande, anillo de progreso al mantener */
+.rv-lock { position: relative; flex: none; width: 2.9em; height: 2.9em; border-radius: 50%; border: .14em solid var(--zc); color: var(--zc); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; background: var(--rv-card); -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+.rv-lock svg { width: 1.3em; height: 1.3em; }
+.rv-lock.open { background: var(--zc); color: #fff; }
+.rv-ring { position: absolute; inset: -.3em; border-radius: inherit; border: .2em solid var(--zc); clip-path: inset(100% 0 0 0); opacity: 0; pointer-events: none; }
+.holding > .rv-ring { opacity: 1; clip-path: inset(0 0 0 0); transition: clip-path .6s linear; }
+
+.rv-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.4em, 1fr)); gap: .55em; margin-top: .75em; }
+.rv-tile { position: relative; min-height: 5.6em; padding: .6em .7em; border-radius: .9em; border: 1px solid var(--rv-line); background: color-mix(in srgb, var(--rv-card) 92%, var(--rv-ink)); display: flex; flex-direction: column; align-items: flex-start; gap: .15em; cursor: pointer; -webkit-user-select: none; user-select: none; touch-action: manipulation; outline: none; }
+.rv-tile .rv-ic svg { width: 1.5em; height: 1.5em; color: var(--rv-muted); }
+.rv-tile.on { background: color-mix(in srgb, var(--rv-on) 32%, var(--rv-card)); border-color: color-mix(in srgb, var(--rv-on) 70%, transparent); }
+.rv-tile.on .rv-ic svg { color: #b07a12; }
+.rv-tile.plug.on { background: color-mix(in srgb, var(--zc) 22%, var(--rv-card)); border-color: color-mix(in srgb, var(--zc) 60%, transparent); }
+.rv-tile.plug.on .rv-ic svg { color: var(--zc); }
+.rv-tname { font-weight: 600; font-size: .95em; color: var(--rv-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.rv-tstate { font-size: .8em; overflow-wrap: anywhere; color: var(--rv-muted); }
+.rv-tseen { font-size: .72em; color: var(--rv-muted); }
+.rv-tile.locked:not(.conn-offline) { opacity: .82; }
+/* Conexión: verde si contesta, gris mientras se comprueba, rojo + texto si no (nunca solo atenuado) */
+.rv-badge { position: absolute; top: .55em; right: .55em; width: .8em; height: .8em; border-radius: 50%; background: transparent; font-size: 1em; line-height: .8em; text-align: center; color: #fff; font-weight: 700; }
+.rv-tile.conn-online .rv-badge { background: var(--rv-ok); }
+.rv-tile.conn-checking .rv-badge { background: var(--rv-wait); }
+.rv-tile.conn-offline .rv-badge { background: var(--rv-bad); width: 1.1em; height: 1.1em; line-height: 1.1em; font-size: .8em; }
+.rv-tile.conn-offline { border: .14em dashed var(--rv-bad); background: color-mix(in srgb, var(--rv-bad) 7%, var(--rv-card)); }
+.rv-tile.conn-offline .rv-tstate { color: var(--rv-bad); font-weight: 600; }
+.rv-tile.conn-checking .rv-tstate { font-style: italic; }
+
+.rv-sliders { margin-top: .7em; }
+.rv-sl { display: flex; align-items: center; gap: .5em; margin-top: .35em; font-size: .85em; color: var(--rv-muted); }
+.rv-sl-l { min-width: 3.2em; }
+.rv-sl input { flex: 1; min-width: 0; accent-color: #d9a24a; min-height: 2.2em; }
+.rv-val { min-width: 5.6em; white-space: nowrap; text-align: right; color: var(--rv-ink); font-variant-numeric: tabular-nums; }
+.rv-sliders.idle .rv-sl { opacity: .5; }
+.rv-idle { display: block; margin-top: .5em; font-size: .78em; color: var(--rv-muted); }
+
+/* Selector Plano / Habitaciones */
+.seg { display: inline-flex; padding: .25em; border-radius: 2em; border: 1px solid var(--line, rgba(0,0,0,.1)); gap: .2em; }
+.seg button { font: inherit; border: 0; background: transparent; color: inherit; min-height: 2.8em; padding: 0 1.3em; border-radius: 1.6em; cursor: pointer; }
+.seg button[aria-selected="true"] { background: var(--text, #17181b); color: var(--bg, #fff); font-weight: 600; }
+.seg button:focus-visible { outline: .18em solid var(--text, #17181b); outline-offset: .1em; }
+
+@media (prefers-reduced-motion: reduce) {
+  .holding > .rv-ring { transition: none; clip-path: inset(40% 0 0 0); }
+}
+/* Noche (tablet) y modo oscuro (celular): sin deslumbrar; el rojo queda solo para sin conexión */
+body[data-sky="night"] .rv { --rv-on: #b8862f; --rv-card: rgba(255, 255, 255, .05); }
+body[data-sky="night"] .rv-tile.on { background: color-mix(in srgb, var(--rv-on) 18%, transparent); }
+body[data-sky="night"] .rv-card.lit { background: rgba(255, 255, 255, .06); }
+body[data-sky="night"] .rv-btn.primary, body[data-sky="night"] .seg button[aria-selected="true"] { background: #d9dbe0; color: #14171c; border-color: #d9dbe0; }
+@media (prefers-color-scheme: dark) {
+  .rv.phone { --rv-on: #b8862f; }
+  .rv.phone .rv-tile.on { background: color-mix(in srgb, var(--rv-on) 20%, var(--rv-card)); }
+  .rv.phone .rv-tile.on .rv-ic svg { color: #e8b86a; }
+}
+
+/* Tablet: la hoja usa una base pequeña (sus botones van a 2em); se escala igual */
+.sheet .rv { font-size: 1.8em; }
+.sheet .house-seg { font-size: 2em; margin: 0 0 .5em; }
+.house-rooms { margin-top: .4em; }

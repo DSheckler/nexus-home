@@ -345,3 +345,15 @@ body[data-sky="night"] .sheet-wrap .ic { color: var(--ic-fg, var(--text)); }
 .sheet-wrap .btn.lock-btn.zone.open { background: var(--zc, var(--sun)); border-color: var(--zc, var(--sun)); color: #fff; }
 .sheet-wrap .plan .lamp.plug.on .dot { fill: var(--zc); stroke: var(--zc); }
 .sheet-wrap .plan .lamp.plug.on .halo { fill: rgba(224, 69, 123, .25); }
+/* Plano vivo (Cristal): fondo claro del candado de día; de noche el plano no deslumbra */
+.sheet-wrap .plan .room-lock .lock-bg { fill: rgba(255, 255, 255, .85); }
+.sheet-wrap .plan .room-g.open .room-lock .lock-bg { fill: var(--zc); }
+.sheet-wrap .plan .conn-badge circle { stroke: #fff; }
+body[data-sky="night"] .sheet-wrap .plan .room-lock .lock-bg { fill: rgba(20, 24, 34, .9); }
+body[data-sky="night"] .sheet-wrap .plan .room-g.open .room-lock .lock-bg { fill: var(--zc); }
+body[data-sky="night"] .sheet-wrap .plan .conn-badge circle { stroke: rgba(20, 24, 34, .9); }
+body[data-sky="night"] .sheet-wrap .plan .lamp.on .halo { fill: rgba(255, 198, 92, .16); }
+body[data-sky="night"] .sheet-wrap .plan .lamp.on .dot { fill: #d9a64a; stroke: #d9a64a; }
+body[data-sky="night"] .sheet-wrap .plan .room-g .room { fill-opacity: .6; }
+body[data-sky="night"] .sheet-wrap .plan .conn-badge circle { opacity: .85; }
+body[data-sky="night"] .sheet-wrap .btn.lock-btn.zone:not(.open) { background: rgba(255, 255, 255, .06); }
