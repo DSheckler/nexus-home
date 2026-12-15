@@ -115,49 +115,53 @@
   // el: elemento. onHold() tras ms sin mover el dedo; onTap() si se suelta antes.
   // onProgress(true|false) para dibujar el progreso. enabled() permite apagarlo (p. ej. al ubicar luces).
   // Reglas:
-  // - Se sigue un solo puntero (pointerId); otros dedos se ignoran mientras ese gesto está en curso.
-  // - Tras un «mantener», se ignora solo el click de ese mismo gesto. Si se suelta fuera (no llega click),
-  //   el próximo pointerdown limpia la marca: el toque siguiente funciona normal.
-  // - pointercancel / pointerleave / soltar limpian el estado y el temporizador.
-  // setTimer/clearTimer se pueden inyectar para los tests.
+  // - Un gesto es de un solo puntero (pointerId) y dura desde pointerdown hasta su pointerup,
+  //   pointercancel o pointerleave, aunque el «mantener» ya se haya cumplido.
+  // - Mientras dura, otros dedos se ignoran: no inician otro gesto y sus clicks no cuentan como toque.
+  // - Tras un «mantener» se ignora solo el click de ese mismo gesto; el próximo gesto parte limpio.
+  // - Si un gesto quedó colgado (el elemento no recibió el final), se descarta tras staleMs.
+  // setTimer/clearTimer/now se pueden inyectar para los tests.
   function pressable(el, opts) {
     const ms = opts.ms || 600;
+    const staleMs = opts.staleMs || 15000;
     const setT = opts.setTimer || ((f, d) => setTimeout(f, d));
     const clearT = opts.clearTimer || ((t) => clearTimeout(t));
+    const now = opts.now || (() => Date.now());
     const enabled = opts.enabled || (() => true);
-    let timer = null, pid = null, sx = 0, sy = 0, swallowClick = false;
+    let timer = null, pid = null, startAt = 0, sx = 0, sy = 0, swallowClick = false;
     const progress = (on) => { if (opts.onProgress) opts.onProgress(on); };
-    // Termina el gesto en curso (sin toque ni «mantener»)
-    const cancel = () => {
-      if (timer !== null) { clearT(timer); timer = null; progress(false); }
-      pid = null;
-    };
+    const stopTimer = () => { if (timer !== null) { clearT(timer); timer = null; progress(false); } };
+    // Termina el gesto en curso (sin toque ni «mantener» nuevos)
+    const end = () => { stopTimer(); pid = null; };
     const mine = (e) => pid !== null && e.pointerId === pid;
+    const busy = () => pid !== null && now() - startAt < staleMs;
 
     el.addEventListener("pointerdown", (e) => {
       if (!enabled() || (e.button != null && e.button > 0)) return;
-      if (timer !== null && !mine(e)) return; // otro dedo mientras el primero mantiene: se ignora
       e.stopPropagation(); // un candado dentro de una habitación no activa también la habitación
-      cancel();
-      swallowClick = false; // gesto nuevo: un «mantener» anterior soltado fuera ya no suprime nada
-      pid = e.pointerId != null ? e.pointerId : 1; sx = e.clientX || 0; sy = e.clientY || 0;
+      if (busy() && !mine(e)) return; // otro dedo mientras el primero sigue apoyado: se ignora
+      end();
+      swallowClick = false; // gesto nuevo: lo de antes ya no suprime nada
+      pid = e.pointerId != null ? e.pointerId : 1; startAt = now(); sx = e.clientX || 0; sy = e.clientY || 0;
       progress(true);
       timer = setT(() => {
-        timer = null; pid = null; swallowClick = true;
+        timer = null; swallowClick = true; // el gesto sigue hasta que se levante el dedo
         progress(false);
         opts.onHold(e);
       }, ms);
     });
     el.addEventListener("pointermove", (e) => {
-      if (timer !== null && mine(e) && Math.hypot((e.clientX || 0) - sx, (e.clientY || 0) - sy) > 12) cancel();
+      if (timer !== null && mine(e) && Math.hypot((e.clientX || 0) - sx, (e.clientY || 0) - sy) > 12) stopTimer();
     });
-    el.addEventListener("pointerup", (e) => { if (mine(e)) cancel(); });
-    el.addEventListener("pointercancel", (e) => { if (pid === null || mine(e)) cancel(); });
-    el.addEventListener("pointerleave", (e) => { if (mine(e)) cancel(); });
+    el.addEventListener("pointerup", (e) => { if (mine(e)) end(); });
+    el.addEventListener("pointercancel", (e) => { if (mine(e)) end(); });
+    el.addEventListener("pointerleave", (e) => { if (mine(e)) end(); });
     el.addEventListener("contextmenu", (e) => { if (enabled()) e.preventDefault(); });
     el.addEventListener("click", (e) => {
       if (!enabled()) return;
       e.stopPropagation();
+      // Click de otro dedo mientras el primero sigue apoyado, o el click de un «mantener»: no es un toque
+      if (busy()) { if (e.preventDefault) e.preventDefault(); return; }
       if (swallowClick) { swallowClick = false; if (e.preventDefault) e.preventDefault(); return; }
       if (opts.onTap) opts.onTap(e);
     });
@@ -168,7 +172,7 @@
       if (e.key === "l" || e.key === "L" || (e.key === "Enter" && e.shiftKey)) { e.preventDefault(); opts.onHold(e); }
       else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (opts.onTap) opts.onTap(e); }
     });
-    return { cancel, active: () => timer !== null };
+    return { cancel: end, active: () => pid !== null };
   }
 
   return { FAILS_TO_OFFLINE, connectivityOf, normalize, nextConnectivity, markSeen, view, offlineMessage, fold, PLUGS, roomKey, SectorLocks, bulkTargets, pressable };

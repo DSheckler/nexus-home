@@ -22,11 +22,12 @@ function fakeTimers() {
     clearTimer: (id) => live.delete(id),
     advance(ms) { t += ms; for (const [id, x] of [...live]) if (x.at <= t && live.has(id)) { live.delete(id); x.f(); } },
     count: () => live.size,
+    now: () => t,
   };
 }
 function setup() {
   const el = fakeEl(), tm = fakeTimers(), log = [];
-  const ctl = DS.pressable(el, { ms: 600, setTimer: tm.setTimer, clearTimer: tm.clearTimer,
+  const ctl = DS.pressable(el, { ms: 600, setTimer: tm.setTimer, clearTimer: tm.clearTimer, now: tm.now,
     onTap: () => log.push("tap"), onHold: () => log.push("hold"), onProgress: (v) => log.push(v ? "p+" : "p-") });
   // Toque completo: pointerdown, pointerup y click (como el navegador)
   const tap = (id = 1) => { el.fire("pointerdown", { pointerId: id }); el.fire("pointerup", { pointerId: id }); el.fire("click"); };
@@ -111,4 +112,62 @@ test("desactivado (ubicando luces): no hace nada", () => {
   el.fire("pointerdown"); tm.advance(1000); el.fire("click"); el.fire("keydown", { key: "l" });
   assert.deepEqual(log, []);
   assert.equal(tm.count(), 0);
+});
+
+test("multitáctil: segundo dedo toca y suelta mientras el primero mantiene → su click no es un toque", () => {
+  const { el, tm, log } = setup();
+  el.fire("pointerdown", { pointerId: 1 });
+  tm.advance(200);
+  el.fire("pointerdown", { pointerId: 2 });
+  el.fire("pointerup", { pointerId: 2 });
+  const c2 = el.fire("click", { pointerId: 2 });
+  assert.equal(c2.prevented, true);
+  assert.deepEqual(log, ["p+"], "sin toque y sin gesto nuevo");
+  tm.advance(400);
+  assert.deepEqual(log, ["p+", "p-", "hold"], "el primer dedo completa su mantener");
+});
+
+test("multitáctil: después del «mantener», con el primer dedo aún apoyado, otro dedo no inicia gesto ni toca", () => {
+  const { el, tm, log } = setup();
+  el.fire("pointerdown", { pointerId: 1 });
+  tm.advance(600);
+  el.fire("pointerdown", { pointerId: 2 });
+  tm.advance(600);
+  el.fire("pointerup", { pointerId: 2 });
+  el.fire("click", { pointerId: 2 });
+  assert.deepEqual(log, ["p+", "p-", "hold"], "ni progreso, ni segundo hold, ni toque");
+  assert.equal(tm.count(), 0);
+  // Se levanta el primer dedo: su click se ignora; el toque siguiente funciona
+  el.fire("pointerup", { pointerId: 1 });
+  el.fire("click", { pointerId: 1 });
+  el.fire("pointerdown", { pointerId: 3 }); el.fire("pointerup", { pointerId: 3 }); el.fire("click", { pointerId: 3 });
+  assert.deepEqual(log, ["p+", "p-", "hold", "p+", "p-", "tap"]);
+});
+
+test("soltar el primer dedo tras «mantener» sin click (p. ej. el elemento se redibujó): el toque siguiente no queda suprimido", () => {
+  const { el, tm, log, tap } = setup();
+  el.fire("pointerdown", { pointerId: 1 });
+  tm.advance(600);
+  el.fire("pointerup", { pointerId: 1 }); // no llega click
+  tap(4);
+  assert.deepEqual(log, ["p+", "p-", "hold", "p+", "p-", "tap"]);
+});
+
+test("multitáctil: pointercancel del primer dedo libera el elemento para un gesto nuevo", () => {
+  const { el, tm, log, tap } = setup();
+  el.fire("pointerdown", { pointerId: 1 });
+  tm.advance(100);
+  el.fire("pointercancel", { pointerId: 1 });
+  tap(2);
+  assert.deepEqual(log, ["p+", "p-", "p+", "p-", "tap"]);
+  assert.equal(tm.count(), 0);
+});
+
+test("un gesto colgado (nunca llegó el final) se descarta tras 15 s", () => {
+  const { el, tm, log, tap } = setup();
+  el.fire("pointerdown", { pointerId: 1 });
+  tm.advance(600); // hold, y nunca llega pointerup
+  tm.advance(15000);
+  tap(5);
+  assert.deepEqual(log, ["p+", "p-", "hold", "p+", "p-", "tap"]);
 });
