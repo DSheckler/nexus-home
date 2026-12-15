@@ -34,7 +34,7 @@
     const h = N.h;
     sel = sel && sel >= todayKey() ? sel : todayKey();
     sheet = h("div", { class: "sheet-wrap", onclick: (e) => { if (e.target === sheet) close(); } },
-      h("div", { class: "sheet wide ag-sheet" }, h("p", { class: "sheet-sub" }, "Cargando la agenda…")));
+      h("div", { class: "sheet wide ag-sheet", role: "dialog", "aria-modal": "true", "aria-label": "Agenda familiar", tabindex: "-1" }, h("p", { class: "sheet-sub" }, "Cargando la agenda…")));
     document.body.append(sheet);
     try { await load(); }
     catch { if (sheet) sheet.firstChild.replaceChildren(h("p", { class: "empty" }, "No pude cargar la agenda.")); return; }
@@ -92,13 +92,13 @@
     sheet.firstChild.replaceChildren(
       h("header", { class: "sheet-head" },
         h("h2", {}, "Agenda familiar"),
-        h("div", { class: "ag-filters" }, ...filters),
+        h("div", { class: "ag-filters nx-seg", role: "group", "aria-label": "Filtrar por persona" }, ...filters),
         h("button", { class: "btn ghost", type: "button", onclick: close }, "Cerrar")),
       h("div", { class: "ag-chips" }, ...chips),
       h("div", { class: "ag-dayhead" },
         h("span", {}, dLong),
         editable().length ? h("button", { class: "btn primary", type: "button", onclick: showForm }, "+ Agregar evento") : null),
-      rows.length ? h("ul", { class: "ag-list" }, ...rows) : h("p", { class: "empty ag-empty" }, "Nada este día."));
+      rows.length ? h("ul", { class: "ag-list nx-group" }, ...rows) : h("p", { class: "empty ag-empty" }, "Nada este día."));
   }
 
   // ---------- nuevo evento ----------
@@ -175,6 +175,8 @@
   function init(ctx) {
     N = ctx;
     const panel = document.getElementById("agenda");
+    if (panel.dataset.bound) return; // ya enlazado por app.js (carga diferida)
+    panel.dataset.bound = "1";
     panel.setAttribute("role", "button");
     panel.setAttribute("tabindex", "0");
     panel.setAttribute("aria-label", "Abrir la agenda");

@@ -2,9 +2,11 @@
 // https://open-meteo.com/en/docs
 
 import { config } from "./config.js";
+import { TtlCache, createCoalescer } from "./cache.js";
 
 const TZ = "Europe/Stockholm";
 const CACHE_MS = 10 * 60 * 1000; // 10 minutos
+const STALE_MS = 6 * 60 * 60 * 1000; // si Open-Meteo falla, el último pronóstico vale hasta 6 h
 
 // Códigos WMO -> icono propio + texto en español
 const WMO = {
@@ -43,34 +45,47 @@ const wmo = (code) => WMO[code] || ["cloudy", "—"];
 const r = (n) => Math.round(n) + 0; // evita "-0"
 const hhmm = (iso) => iso.slice(11, 16);
 const dayName = (ymd) => DAYS[new Date(ymd + "T12:00:00Z").getUTCDay()];
-
-// Detalle para el panel interactivo: 7 días con sus horas, viento, humedad, lluvia
-let detailCache = { at: 0, data: null };
 const fHourKey = (iso) => iso.slice(0, 10);
 
-export async function getWeatherDetail() {
-  if (detailCache.data && Date.now() - detailCache.at < CACHE_MS) return detailCache.data;
-  const url = new URL("https://api.open-meteo.com/v1/forecast");
-  url.search = new URLSearchParams({
-    latitude: config().lat,
-    longitude: config().lon,
-    timezone: TZ,
-    current: "temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,precipitation",
-    hourly: "temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,is_day",
-    daily: "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_sum,precipitation_probability_max,wind_speed_10m_max",
-    forecast_days: "7",
-    wind_speed_unit: "ms",
-  });
-  const res = await fetch(url, { headers: { "User-Agent": "nexus-home-dashboard" } });
-  if (!res.ok) throw new Error("Open-Meteo respondió " + res.status);
-  const j = await res.json();
-  const c = j.current, h = j.hourly, d = j.daily;
+// Portada y detalle salen de UNA sola descarga compartida (el detalle pide
+// un superconjunto de campos): antes cada uno bajaba su propio pronóstico y
+// consultaba las estaciones SMHI por separado. La caché es compartida, con
+// coalescing, y si Open-Meteo falla se sirve el último pronóstico (stale).
+const forecastCache = new TtlCache({ ttlMs: CACHE_MS, staleMs: STALE_MS });
 
-  const iconFor = (code, isDay) => {
-    let icon = wmo(code)[0];
-    if (!isDay && (icon === "sun" || icon === "partly")) icon = icon === "sun" ? "moon" : "partlyNight";
-    return icon;
-  };
+async function loadForecast() {
+  const { lat, lon } = config();
+  const { data, stale } = await forecastCache.get(lat + "," + lon, async () => {
+    const url = new URL("https://api.open-meteo.com/v1/forecast");
+    url.search = new URLSearchParams({
+      latitude: lat,
+      longitude: lon,
+      timezone: TZ,
+      current: "temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,precipitation",
+      hourly: "temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,is_day",
+      daily: "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_sum,precipitation_probability_max,wind_speed_10m_max",
+      forecast_days: "7",
+      wind_speed_unit: "ms",
+    });
+    const res = await fetch(url, { headers: { "User-Agent": "nexus-home-dashboard" } });
+    if (!res.ok) throw new Error("Open-Meteo respondió " + res.status);
+    const raw = await res.json();
+    // Lo que ven las estaciones manda sobre el modelo cuando cae algo
+    const observed = await observedCached(lat, lon).catch(() => null);
+    return { raw, observed };
+  });
+  return { ...data, stale };
+}
+
+const iconFor = (code, isDay) => {
+  let icon = wmo(code)[0];
+  if (!isDay && (icon === "sun" || icon === "partly")) icon = icon === "sun" ? "moon" : "partlyNight";
+  return icon;
+};
+
+// Detalle para el panel interactivo: 7 días con sus horas, viento, humedad, lluvia
+function buildDetail({ raw, observed }) {
+  const c = raw.current, h = raw.hourly, d = raw.daily;
   const hoursByDay = {};
   h.time.forEach((t, i) => {
     const k = fHourKey(t);
@@ -108,19 +123,19 @@ export async function getWeatherDetail() {
     })),
   };
   // Igual que en la portada: si las estaciones ven lluvia o nieve, manda eso
-  try {
-    const o = await observedPrecip(config().lat, config().lon);
-    if (o && o.kind !== (data.now.code === "storm" ? "rain" : data.now.code)) {
-      data.now.code = o.kind;
-      data.now.text = o.kind === "snow" ? (o.now ? "Nevando" : "Ha nevado hace poco") : (o.now ? "Lloviendo" : "Ha llovido hace poco");
-    }
-  } catch { /* sin observaciones */ }
-  detailCache = { at: Date.now(), data };
+  if (observed && observed.kind !== (data.now.code === "storm" ? "rain" : data.now.code)) {
+    data.now.code = observed.kind;
+    data.now.text = observed.kind === "snow" ? (observed.now ? "Nevando" : "Ha nevado hace poco") : (observed.now ? "Lloviendo" : "Ha llovido hace poco");
+  }
   return data;
 }
 
-// Caché en memoria del Worker (se reinicia si Cloudflare recicla la instancia)
-let cache = { at: 0, data: null };
+export async function getWeatherDetail() {
+  const f = await loadForecast();
+  const data = buildDetail(f);
+  if (f.stale) data.stale = true;
+  return data;
+}
 
 // ---------- ¿Está lloviendo o nevando de verdad? ----------
 // Los modelos de pronóstico a veces dicen «nublado» mientras nieva. Las estaciones automáticas de
@@ -206,36 +221,33 @@ export async function observedPrecip(lat, lon) {
   return { kind, now: seen.some((o) => o.now), station: at.name, frozen };
 }
 
-export async function getWeather() {
-  if (cache.data && Date.now() - cache.at < CACHE_MS) return cache.data;
-
-  const url = new URL("https://api.open-meteo.com/v1/forecast");
-  url.search = new URLSearchParams({
-    latitude: config().lat,
-    longitude: config().lon,
-    timezone: TZ,
-    current: "temperature_2m,apparent_temperature,weather_code,is_day",
-    hourly: "temperature_2m",
-    daily: "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset",
-    forecast_days: "6",
+// La observación de estaciones se comparte entre portada y detalle y vale
+// 10 min (las estaciones informan cada hora). Sin precipitación observada
+// (null) se reintenta a los 2 min, para no golpear SMHI en cada refresco.
+let observedCache = { at: 0, key: "", data: undefined };
+const observedCoalescer = createCoalescer();
+async function observedCached(lat, lon) {
+  const key = lat + "," + lon;
+  const ttl = observedCache.data ? CACHE_MS : 2 * 60 * 1000;
+  if (observedCache.key === key && observedCache.data !== undefined && Date.now() - observedCache.at < ttl) return observedCache.data;
+  return observedCoalescer.run(key, async () => {
+    const data = await observedPrecip(lat, lon);
+    observedCache = { at: Date.now(), key, data };
+    return data;
   });
+}
 
-  const res = await fetch(url, { headers: { "User-Agent": "nexus-home-dashboard" } });
-  if (!res.ok) throw new Error("Open-Meteo respondió " + res.status);
-  const j = await res.json();
-  const c = j.current, d = j.daily, hr = j.hourly || { temperature_2m: [] };
+function buildWeather({ raw, observed }) {
+  const c = raw.current, d = raw.daily, hr = raw.hourly || { temperature_2m: [] };
 
   let [icon, text] = wmo(c.weather_code);
   if (!c.is_day && (icon === "sun" || icon === "partly")) icon = icon === "sun" ? "moon" : "partlyNight";
-  // Lo que ven las estaciones manda sobre el modelo cuando cae algo
-  let observed = null;
-  try { observed = await observedPrecip(config().lat, config().lon); } catch { /* sin observaciones */ }
   if (observed && observed.kind !== (icon === "storm" ? "rain" : icon)) {
     icon = observed.kind;
     text = observed.kind === "snow" ? (observed.now ? "Nevando" : "Ha nevado hace poco") : (observed.now ? "Lloviendo" : "Ha llovido hace poco");
   }
 
-  const data = {
+  return {
     location: config().city,
     updated: c.time, // hora local de Suecia
     now: { temp: r(c.temperature_2m), feels: r(c.apparent_temperature), code: icon, text, observed },
@@ -259,7 +271,17 @@ export async function getWeather() {
       min: r(d.temperature_2m_min[i + 1]),
     })),
   };
+}
 
-  cache = { at: Date.now(), data };
+export async function getWeather() {
+  const f = await loadForecast();
+  const data = buildWeather(f);
+  if (f.stale) data.stale = true;
   return data;
 }
+
+// Solo para tests: vaciar cachés y forzar vencimiento sin esperar 10 minutos.
+export const _test = {
+  reset() { forecastCache.clear(); observedCache = { at: 0, key: "", data: undefined }; stationCache = { at: 0, key: "", list: [] }; },
+  expire() { for (const v of forecastCache.map.values()) v.at -= CACHE_MS + 1; },
+};

@@ -3,21 +3,32 @@
 // Los resultados se guardan 1 hora en KV para no consultar fuera en cada refresco.
 
 import { config } from "./config.js";
+import { createCoalescer } from "./cache.js";
 
 const TZ = "Europe/Stockholm";
 const fHourNum = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hour12: false, timeZone: TZ });
 
+// KV compartida entre isolates (1 h fresco, stale hasta 3 h si el externo
+// falla) + coalescing en el isolate: el snapshot, el resumen y /api/outdoor
+// pidiendo a la vez hacen una sola consulta fuera y una sola escritura KV.
+const outdoorCoalescer = createCoalescer();
 async function cached(env, key, ttlSec, fn) {
   const hit = await env.NEXUS_KV.get(key, "json").catch(() => null);
-  if (hit && Date.now() - hit.at < ttlSec * 1000) return hit.data;
-  try {
-    const data = await fn();
-    await env.NEXUS_KV.put(key, JSON.stringify({ at: Date.now(), data }), { expirationTtl: Math.max(60, ttlSec * 3) });
-    return data;
-  } catch (e) {
-    if (hit) return hit.data; // mejor un dato de hace un rato que nada
-    throw e;
-  }
+  if (hit && hit.data != null && Date.now() - hit.at < ttlSec * 1000) return hit.data;
+  return outdoorCoalescer.run(key, async () => {
+    // Otro isolate pudo refrescar mientras esperábamos en la cola local
+    const again = await env.NEXUS_KV.get(key, "json").catch(() => null);
+    if (again && again.data != null && Date.now() - again.at < ttlSec * 1000) return again.data;
+    try {
+      const data = await fn();
+      await env.NEXUS_KV.put(key, JSON.stringify({ at: Date.now(), data }), { expirationTtl: Math.max(60, ttlSec * 3) }).catch(() => {});
+      return data;
+    } catch (e) {
+      const stale = again || hit;
+      if (stale && stale.data != null) return stale.data; // mejor un dato de hace un rato que nada
+      throw e;
+    }
+  });
 }
 
 // ---------- polen, aire y UV ----------

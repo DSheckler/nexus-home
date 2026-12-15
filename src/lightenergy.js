@@ -3,11 +3,15 @@
 // por día y por mes, y se valoriza cada tramo con el precio real de ese momento
 // (spot + contrato + red + impuesto, con IVA), así el costo sigue al precio por hora.
 import { getPower } from "./extras.js";
+import { markPowerMonthStale } from "./cache.js";
 
 const KEY = "lights:energy";
 const fDay = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Europe/Stockholm" });
 const fHour = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hour12: false, timeZone: "Europe/Stockholm" });
 const KEEP_DAYS = 62;
+let summaryCache = { at: 0, data: undefined };
+let summaryInflight = null;
+let lastPowerMonthMark = 0;
 
 const r3 = (x) => Math.round(x * 1000) / 1000;
 const r2 = (x) => Math.round(x * 100) / 100;
@@ -40,6 +44,7 @@ export async function trackEnergy(env, energy) {
   if (!e.hours || e.hours.day !== day) { if (e.hours) e.hoursPrev = e.hours; e.hours = { day, h: {} }; }
   const hour = Number(fHour.format(new Date())) % 24;
   const today = e.days[day] || (e.days[day] = {});
+  let measuredDelta = 0;
   let price = e.price || 0;
   try { price = (await getPower()).real.now || price; } catch { /* se usa el último precio conocido */ }
   for (const [id, raw] of Object.entries(energy).slice(0, 40)) {
@@ -50,6 +55,7 @@ export async function trackEnergy(env, energy) {
       // Si el contador volvió a cero (se cortó la luz o se reinició) cuenta desde cero
       let delta = wh >= b.last ? wh - b.last : wh;
       if (delta > 5000) delta = 0; // una ampolleta de 9 W no gasta 5 kWh en media hora: dato raro
+      measuredDelta += delta;
       const kr = (delta / 1000) * price;
       b.m += delta; b.d += delta; b.mk += kr; b.dk += kr;
       if (delta > 0) {
@@ -66,10 +72,32 @@ export async function trackEnergy(env, energy) {
   e.price = price;
   e.at = Date.now();
   await env.NEXUS_KV.put(KEY, JSON.stringify(e));
+  // Energía medida nueva: powerMonth queda `dirty` (la consulta directa
+  // recalcula; el snapshot frecuente no). Como mucho una marca por hora
+  // por isolate: el reporte llega cada ~30 min y no hace falta más.
+  summaryCache = { at: 0, data: undefined };
+  if (measuredDelta > 0 && Date.now() - lastPowerMonthMark > 3600 * 1000) {
+    lastPowerMonthMark = Date.now();
+    await markPowerMonthStale(env, month);
+  }
 }
 
-// Resumen para la tablet, el celular y la voz
+// Resumen para la tablet, el celular y la voz. Se cachea 60 s en el isolate
+// (el estado on/off/conexión va por otro camino y sigue siendo inmediato):
+// con Casa abierta el celular pide /api/lights cada pocos segundos y esto
+// eran 2 lecturas KV por pedido para un dato que cambia cada ~30 min.
+// trackEnergy lo invalida al llegar un reporte nuevo.
 export async function energySummary(env) {
+  if (summaryCache.data !== undefined && Date.now() - summaryCache.at < 60 * 1000) return summaryCache.data;
+  if (!summaryInflight) {
+    summaryInflight = loadEnergySummary(env)
+      .then((data) => { summaryCache = { at: Date.now(), data }; return data; })
+      .finally(() => { summaryInflight = null; });
+  }
+  return summaryInflight;
+}
+
+async function loadEnergySummary(env) {
   const e = await env.NEXUS_KV.get(KEY, "json");
   if (!e) return null;
   const day = fDay.format(new Date());

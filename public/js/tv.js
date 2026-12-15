@@ -102,9 +102,9 @@
         h("div", { class: "rk-row" },
           k("rk", "Atrás", "back"), k("rk big", "Pausa / Play", "playpause"), k("rk", "Inicio", "home")),
         h("div", { class: "vol" }, k("", "−", "voldown", "2", "Bajar volumen"), k("mute", "Silencio", "mute"), k("", "+", "volup", "2", "Subir volumen")),
-        h("div", { class: "tvapps" }, k("tvapp yt", "YouTube", "app", "youtube"), k("tvapp nf", "Netflix", "app", "netflix"), k("tvapp dp", "Disney+", "app", "disney"), k("tvapp ym", "Música", "app", "music")),
+        h("div", { class: "tvapps" }, k("tvapp yt", "YouTube", "app", "youtube"), k("tvapp nf", "Netflix", "app", "netflix"), k("tvapp dp", "Disney+", "app", "disney"), k("tvapp ym", "YouTube Music", "app", "music")),
         k("off", "Apagar la tele", "off")));
-    window.NexusHome.openSheet("Tele", form, h("label", { class: "tv-yt" }, yt, " Solo en YouTube"), remote, status);
+    window.NexusHome.openSheet("Tele · Apps en TV", form, h("label", { class: "tv-yt" }, yt, " Solo en YouTube"), remote, status);
     if (!getIp()) find().catch(() => { status.textContent = "No encontré la TV Box. ¿Está encendida y con la depuración por red activada?"; });
   }
 

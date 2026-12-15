@@ -28,7 +28,7 @@
 
   // Frecuencia de actualización
   const WEATHER_EVERY = 15 * 60 * 1000;
-  const SYNC_EVERY = 60 * 1000; // agenda y alarmas (respaldo: lo normal es el aviso al instante de Google)
+  // Agenda/alarmas: respaldo según WebSocket/visibilidad (tabletcore.js: 10 min con vivo, 60 s sin él)
 
   // Parámetros de prueba: ?modo=noche | ?modo=dia | ?probar=alarma
   const params = new URLSearchParams(location.search);
@@ -128,8 +128,9 @@
   // ---------- hora ----------
   function renderClock() {
     const d = new Date();
-    $("clock").textContent = fTime.format(d);
-    $("date").textContent = cap(fDate.format(d));
+    const hhmm = fTime.format(d), date = cap(fDate.format(d));
+    if ($("clock").textContent !== hhmm) $("clock").textContent = hhmm;
+    if ($("date").textContent !== date) $("date").textContent = date;
     renderNightExtra(d);
   }
 
@@ -279,8 +280,13 @@
     return ((state.agenda && state.agenda.today) || []).filter((e) => toMin(e.end) > n);
   }
 
+  let agendaKey = "";
   function renderAgenda() {
     const a = state.agenda;
+    const key = JSON.stringify([a && remainingToday().map((e) => [e.start, e.end, e.title, e.who, e.allDay]),
+      a && a.upcoming.slice(0, 3).map((e) => [e.when, e.title, e.who, e.type]), state.agenda && state.agenda.people]);
+    if (key === agendaKey && $("agenda").childElementCount) return;
+    agendaKey = key;
     if (!a) {
       $("agenda").replaceChildren(h("p", { class: "empty" }, "Cargando la agenda…"));
       return;
@@ -310,7 +316,7 @@
       h("h2", {}, "Próximos días"),
       nextItems.length ? h("ul", { class: "list", id: "nextList" }, ...nextItems) : h("p", { class: "empty" }, "Sin actividades próximas.")
     );
-    fitAgenda();
+    scheduleFitAgenda();
   }
 
   // Quita elementos del final hasta que todo quepa (nunca texto cortado)
@@ -328,6 +334,8 @@
     }
   }
 
+  const scheduleFitAgenda = window.NexusTablet.rafBatch(fitAgenda);
+  const scheduleAgenda = window.NexusTablet.rafBatch(() => { agendaKey = ""; renderAgenda(); });
   async function fetchAgenda() {
     try {
       const j = await api("/api/agenda");
@@ -509,15 +517,16 @@
 
   // ---------- barra inferior ----------
   function renderActions() {
-    const actions = [
-      { icon: "home", label: "Casa", run: () => window.NexusHome && window.NexusHome.openHouse() },
-      { icon: "alarm", label: "Alarmas", run: () => ALARMS.openSheet() },
-      { icon: "check", label: "Tareas", run: () => window.NexusHome && window.NexusHome.openChores() },
-      { icon: "music", label: "Música", run: () => window.NexusHome && window.NexusHome.openMusic() },
-      { icon: "menu", label: "Menú", run: () => window.NexusHome && window.NexusHome.openMenu() },
-    ];
+    const run = {
+      hoy: () => window.NexusHome && window.NexusHome.openSection("hoy"),
+      casa: () => window.NexusHome && window.NexusHome.openHouse(),
+      familia: () => window.NexusHome && window.NexusHome.openSection("familia"),
+      energia: () => window.NexusHome && window.NexusHome.openSection("energia"),
+      mas: () => window.NexusHome && window.NexusHome.openSection("mas"),
+    };
     $("actions").replaceChildren(
-      ...actions.map((a) => h("button", { class: "action", type: "button", onclick: a.run }, h("span", { html: ICON[a.icon] }), a.label))
+      ...window.NexusTablet.NAV.map((a) => h("button", { class: "action", type: "button", "data-nav": a.id, onclick: run[a.id] },
+        h("span", { html: ICON[a.icon] }), a.label))
     );
   }
 
@@ -683,6 +692,57 @@
     } catch { /* sin red: se reintenta */ }
   }
 
+  // Paneles que abren hojas diferidas: el toque carga el módulo una vez y abre
+  function bindLazyPanels() {
+    const bind = (id, label, load) => {
+      const panel = $(id);
+      if (!panel || panel.dataset.bound) return;
+      panel.dataset.bound = "1";
+      panel.setAttribute("role", "button"); panel.setAttribute("tabindex", "0"); panel.setAttribute("aria-label", label);
+      const open = () => load().catch((e) => toast(e.message));
+      panel.addEventListener("click", open);
+      panel.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+    };
+    bind("agenda", "Abrir la agenda", async () => (await window.NexusLazy.load("agenda")).open());
+    const wx = $("weather");
+    if (wx && !wx.dataset.bound) {
+      wx.dataset.bound = "1";
+      wx.setAttribute("role", "button"); wx.setAttribute("tabindex", "0"); wx.setAttribute("aria-label", "Ver el pronóstico detallado");
+      const openWx = async (day) => { try { (await window.NexusLazy.load("weather")).open(day); } catch (e) { toast(e.message); } };
+      wx.addEventListener("click", (e) => {
+        const dayEl = e.target.closest && e.target.closest(".wx-day");
+        const days = [...wx.querySelectorAll(".wx-day")];
+        openWx(dayEl ? days.indexOf(dayEl) + 1 : 0);
+      });
+      wx.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openWx(0); } });
+    }
+    const alarmEl = $("alarm");
+    const openAlarms = () => ALARMS.openSheet();
+    alarmEl.addEventListener("click", openAlarms);
+    alarmEl.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openAlarms(); } });
+  }
+
+  // Modal uniforme: Escape cierra la hoja de arriba; Tab no se sale de ella
+  document.addEventListener("keydown", (e) => {
+    const wraps = document.querySelectorAll(".sheet-wrap");
+    const top = wraps[wraps.length - 1];
+    if (e.key === "Escape") {
+      if (top) {
+        const btns = [...top.querySelectorAll("button")];
+        const close = btns.find((b) => b.textContent.trim() === "Cerrar") || btns.find((b) => ["Cancelar", "‹ Volver", "Volver"].includes(b.textContent.trim()));
+        if (close) close.click(); else top.remove();
+      } else if (window.NexusCook && window.NexusCook.active()) window.NexusCook.end(false);
+      return;
+    }
+    if (e.key !== "Tab" || !top) return;
+    const focusables = [...top.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+      .filter((el) => !el.disabled && el.offsetParent !== null);
+    if (!focusables.length) return;
+    const first = focusables[0], last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+
   // Contexto compartido con el módulo de alarmas
   window.NEXUS = {
     state, api, h, toast, ICON, toMin, now, setAlarms, remainingToday, color, name,
@@ -699,12 +759,15 @@
   if (window.NexusVoice) window.NexusVoice.init(window.NEXUS);
   if (window.NexusWake && window.NexusVoice) window.NexusWake.init(window.NEXUS, window.NexusVoice);
   if (window.NexusHome) window.NexusHome.init(window.NEXUS);
-  if (window.NexusSensor) window.NexusSensor.init(window.NEXUS);
-  if (window.NexusTV) window.NexusTV.init(window.NEXUS);
   if (window.NexusLights) window.NexusLights.init(window.NEXUS);
-  if (window.NexusCook) window.NexusCook.init(window.NEXUS);
-  if (window.NexusWeather) window.NexusWeather.init(window.NEXUS);
-  if (window.NexusAgenda) window.NexusAgenda.init(window.NEXUS);
+  // Hojas pesadas diferidas (consumo/agenda/clima/cocina/tele/admin): se cargan al abrirlas
+  // o al llegar una orden; el sensor, solo en reposo si estaba activado.
+  bindLazyPanels();
+  if (window.NexusAndroid && window.NexusAndroid.setBrightness) {
+    let sensorOn = true;
+    try { sensorOn = localStorage.getItem("nexus.sensor") !== "off"; } catch { /* */ }
+    if (sensorOn) window.NexusLazy.idle(() => window.NexusLazy.load("sensor").catch(() => {}));
+  }
 
   // Primer dibujo con la copia guardada (arranque instantáneo, incluso sin red)
   renderWeather();
@@ -724,14 +787,31 @@
   fetchAlarms();
   checkVersion();
   setInterval(checkVersion, 5 * 60 * 1000);
-  setInterval(fetchWeather, WEATHER_EVERY);
-  setInterval(() => { fetchAgenda(); fetchAlarms(); }, SYNC_EVERY);
-  window.addEventListener("online", () => { fetchWeather(); fetchAgenda(); fetchAlarms(); renderDevice(); });
+  let syncTimer = null, weatherTimer = null, lastWeatherAt = Date.now();
+  function scheduleSync() {
+    clearTimeout(syncTimer); clearTimeout(weatherTimer);
+    const T = window.NexusTablet, visible = document.visibilityState === "visible";
+    const live = !!(window.NexusHome && window.NexusHome.liveUp && window.NexusHome.liveUp());
+    const syncMs = T.pollDelay("sync", { live, visible });
+    if (syncMs) syncTimer = setTimeout(() => { fetchAgenda(); fetchAlarms(); scheduleSync(); }, syncMs);
+    const weatherMs = T.pollDelay("weather", { visible });
+    if (weatherMs) weatherTimer = setTimeout(() => { lastWeatherAt = Date.now(); fetchWeather(); scheduleSync(); }, weatherMs);
+  }
+  scheduleSync();
+  document.addEventListener("nexus-live", scheduleSync);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      fetchAgenda(); fetchAlarms();
+      if (Date.now() - lastWeatherAt > WEATHER_EVERY) { lastWeatherAt = Date.now(); fetchWeather(); }
+    }
+    scheduleSync();
+  });
+  window.addEventListener("online", () => { fetchWeather(); fetchAgenda(); fetchAlarms(); renderDevice(); scheduleSync(); });
   window.addEventListener("offline", () => { renderDevice(); renderStatus(); });
   renderDevice();
-  setInterval(renderDevice, 30 * 1000);
-  window.addEventListener("resize", renderAgenda);
-  if (document.fonts) document.fonts.ready.then(renderAgenda);
+  setInterval(() => { if (!document.hidden) renderDevice(); }, 30 * 1000);
+  window.addEventListener("resize", scheduleAgenda);
+  if (document.fonts) document.fonts.ready.then(scheduleAgenda);
 
   if (params.get("probar") === "alarma") {
     setTimeout(() => ALARMS.test(), 1500);

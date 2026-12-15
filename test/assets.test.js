@@ -37,7 +37,7 @@ test("HTML de tablet y celular: cada JS/CSS local lleva exactamente ?v=VERSION y
     assert.equal(res.status, 200, page);
     const html = await res.text();
     const refs = [...html.matchAll(LOCAL_CODE)].map((m) => m[1]);
-    assert.ok(refs.length >= (page.startsWith("/movil") ? 4 : 20), `${page}: ${refs.length} referencias`);
+    assert.ok(refs.length >= (page.startsWith("/movil") ? 2 : 18), `${page}: ${refs.length} referencias`); // 1.42: hojas pesadas y Luces móvil diferidas
     for (const r of refs) assert.match(r, new RegExp(`\\?v=${V.replace(/\./g, "\\.")}$`), `${page}: ${r}`);
     assert.match(html, new RegExp(`<meta name="nexus-assets" content="${V}">`), "versión para lo que se carga después");
     // Lo que no es código propio no se toca
@@ -103,14 +103,14 @@ test("reescritura: externas, API, anclas y versiones previas", async () => {
   assert.equal((versionHtml(out, "10.0.0").match(/name="nexus-assets"/g) || []).length, 1, "no se duplica");
 });
 
-test("qrcode.js (se carga después) pide la misma versión que el HTML", () => {
-  const src = fs.readFileSync(path.join(PUB, "js", "home.js"), "utf8");
-  assert.match(src, /s\.src = assetUrl\("js\/qrcode\.js"\)/, "usa la versión del HTML");
-  assert.ok(!/src = "js\/qrcode\.js"/.test(src), "no queda una ruta sin versión");
+test("hojas diferidas (QR y pesadas) piden la misma versión que el HTML", () => {
+  const core = fs.readFileSync(path.join(PUB, "js", "tabletcore.js"), "utf8");
+  assert.match(core, /s\.src = assetUrl\(spec\.src\)/, "usa la versión del HTML");
+  assert.match(core, /qrcode: \{ src: "js\/qrcode\.js"/, "el QR sigue diferido");
   // assetUrl toma la versión de <meta name="nexus-assets"> (la pone versionHtml)
-  const fn = src.match(/function assetUrl\(path\) \{[\s\S]*?\n  \}/)[0];
+  const fn = core.match(/function assetUrl\(path\) \{[\s\S]*?\n  \}/)[0];
   const doc = (v) => ({ querySelector: () => (v ? { content: v } : null) });
-  const run = (v) => new Function("document", fn + "; return assetUrl('js/qrcode.js');")(doc(v));
+  const run = (v) => new Function("root", fn + "; return assetUrl('js/qrcode.js');")({ document: doc(v) });
   assert.equal(run(V), "js/qrcode.js?v=9.9.9");
   assert.equal(run(null), "js/qrcode.js", "sin servidor (archivo local) sigue funcionando");
   // Ningún otro JS/CSS se carga dinámicamente sin versión

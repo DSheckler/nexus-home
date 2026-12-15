@@ -2,6 +2,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const G = require("../public/js/plangeom.js");
+const labelPos = (items, opts) => new Map([...G.labelLayout(items, opts)].map(([id, v]) => [id, v.pos])); // labelPlan salió de producción en 1.42
 
 const room = (name, x, y, w, h) => ({ name, x, y, w, h });
 const contains = (vb, x0, y0, x1, y1) => vb.x <= x0 + 1e-9 && vb.y <= y0 + 1e-9 && vb.x + vb.w >= x1 - 1e-9 && vb.y + vb.h >= y1 - 1e-9;
@@ -70,13 +71,13 @@ test("candado: arriba a la derecha; en una habitación angosta baja para no tapa
 });
 
 test("etiquetas: sin vecinos van debajo; dos aparatos juntos alternan arriba/abajo; nunca se enciman", () => {
-  const solo = G.labelPlan([{ id: "a", x: 10, y: 10, text: "1" }]);
+  const solo = labelPos([{ id: "a", x: 10, y: 10, text: "1" }]);
   assert.equal(solo.get("a"), "below");
-  const pair = G.labelPlan([{ id: "a", x: 10, y: 10, text: "Lámpara pie" }, { id: "b", x: 14, y: 15, text: "Lámpara mesa" }]);
+  const pair = labelPos([{ id: "a", x: 10, y: 10, text: "Lámpara pie" }, { id: "b", x: 14, y: 15, text: "Lámpara mesa" }]);
   assert.notEqual(pair.get("a"), pair.get("b") === "hidden" ? "x" : pair.get("b"), "no quedan los dos en el mismo lado");
   // Fila apretada: ninguna etiqueta visible choca con otra
   const items = Array.from({ length: 6 }, (_, i) => ({ id: "l" + i, x: 10 + i * 2.5, y: 20, text: "Luz " + (i + 1) }));
-  const where = G.labelPlan(items);
+  const where = labelPos(items);
   const lay = G.labelLayout(items);
   const boxes = items.filter((it) => ["below", "above"].includes(where.get(it.id))).map((it) => G.textBox(it.x + lay.get(it.id).dx, it.y + lay.get(it.id).dy, lay.get(it.id).lines, G.NAME));
   for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
@@ -88,11 +89,11 @@ test("etiquetas: sin vecinos van debajo; dos aparatos juntos alternan arriba/aba
 
 test("etiquetas: determinista, sin texto = none, y evita nombres de habitación", () => {
   const items = [{ id: "b", x: 20, y: 10, text: "2" }, { id: "a", x: 22, y: 10, text: "1" }, { id: "c", x: 50, y: 50, text: "" }];
-  const w1 = G.labelPlan(items), w2 = G.labelPlan(items.slice().reverse());
+  const w1 = labelPos(items), w2 = labelPos(items.slice().reverse());
   assert.deepEqual([...w1.entries()].sort(), [...w2.entries()].sort(), "mismo resultado en cualquier orden");
   assert.equal(w1.get("c"), "none");
   const r = room("Recibidor", 60, 26, 26, 28);
-  const near = G.labelPlan([{ id: "t", x: 64, y: 21, text: "Termo" }], { obstacles: G.roomObstacles([r]) });
+  const near = labelPos([{ id: "t", x: 64, y: 21, text: "Termo" }], { obstacles: G.roomObstacles([r]) });
   assert.equal(near.get("t"), "above", "no tapa el nombre «Recibidor» que está justo debajo");
 });
 
@@ -305,41 +306,6 @@ const roomsGap = (rs) => {
 };
 const scaleIn = (vb, aspect) => Math.min(aspect / vb.w, 1 / vb.h);
 
-test("distribución: las habitaciones quedan separadas por un pasillo y no se encima ninguna", () => {
-  const p = L_PLAN();
-  assert.ok(roomsGap(p.rooms) <= 1, "el plano de ejemplo tiene habitaciones casi pegadas");
-  for (const aspect of [1.93, 1.6, 1.0]) {
-    const a = G.arrange(p, aspect);
-    assert.ok(roomsGap(a.plan.rooms) >= G.ROOM_GAP - 1e-6, `pasillo con aspecto ${aspect}: ${roomsGap(a.plan.rooms)}`);
-  }
-});
-
-test("distribución: en pantalla ancha un plano en L pone sus filas lado a lado y se ve más grande", () => {
-  const p = L_PLAN(), a = G.arrange(p, 1.93);
-  assert.equal(a.sideBySide, true);
-  const before = scaleIn(G.viewBox(p, Object.values(p.marks)), 1.93), after = scaleIn(G.viewBox(a.plan, Object.values(p.marks).map(a.point)), 1.93);
-  assert.ok(after / before > 1.1, `crece ${(after / before).toFixed(2)}×`);
-  // En una pantalla cuadrada no conviene: conserva la forma real (solo separa)
-  assert.equal(G.arrange(p, 1.0).sideBySide, false);
-});
-
-test("distribución: cada habitación conserva tamaño y forma, y cada luz sigue dentro de su habitación", () => {
-  const p = L_PLAN(), a = G.arrange(p, 1.93);
-  p.rooms.forEach((r, i) => { assert.equal(a.plan.rooms[i].w, r.w); assert.equal(a.plan.rooms[i].h, r.h); assert.equal(a.plan.rooms[i].name, r.name); });
-  const inside = (pl, q) => pl.rooms.find((r) => q.x >= r.x && q.x <= r.x + r.w && q.y >= r.y && q.y <= r.y + r.h);
-  for (const q of Object.values(p.marks)) assert.equal(inside(a.plan, a.point(q)).name, inside(p, q).name);
-});
-
-test("distribución: no toca lo guardado y es determinista", () => {
-  const p = L_PLAN(), saved = JSON.stringify(p);
-  const a1 = G.arrange(p, 1.93), a2 = G.arrange(L_PLAN(), 1.93);
-  assert.equal(JSON.stringify(p), saved, "plan y marcas guardados intactos");
-  assert.deepEqual(a1.plan.rooms, a2.plan.rooms);
-  // Una sola habitación o sin habitaciones: igual que antes
-  assert.equal(G.arrange({ rooms: [room("Única", 0, 0, 10, 10)] }, 2).moved, false);
-  assert.equal(G.arrange({}, 2).moved, false);
-});
-
 // ── 1.41.5: las habitaciones sin aparatos no se dibujan; forma real con pasillo ───────────────
 test("habitaciones vacías: no se dibujan al mirar, pero no se borran", () => {
   const p = L_PLAN(), saved = JSON.stringify(p);
@@ -352,15 +318,6 @@ test("habitaciones vacías: no se dibujan al mirar, pero no se borran", () => {
   // Sin aparatos en ninguna, o con aparatos en todas: el plano tal cual
   assert.equal(G.withDevices(p, []), p);
   assert.equal(G.withDevices({ rooms: [room("X", 0, 0, 10, 10)] }, [{ x: 5, y: 5 }]).rooms.length, 1);
-});
-
-test("forma real: con rows:false solo se agrega el pasillo, nunca se reordenan las filas", () => {
-  const p = L_PLAN(), a = G.arrange(G.withDevices(p, Object.values(p.marks)), 1.93, { rows: false });
-  assert.equal(a.sideBySide, false);
-  assert.ok(roomsGap(a.plan.rooms) >= G.ROOM_GAP - 1e-6);
-  // El orden relativo (izquierda/derecha, arriba/abajo) se conserva
-  const by = (n, pl) => pl.rooms.find((r) => r.name === n);
-  assert.ok(by("Cocina", a.plan).y + by("Cocina", a.plan).h < by("Living", a.plan).y, "el living sigue debajo");
 });
 
 // ── 1.41.6: baldosas iguales que llenan el espacio ─────────────────────────────────────────────

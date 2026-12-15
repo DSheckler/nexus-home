@@ -145,7 +145,7 @@
       if (v.isOn && g.plug && d.power != null) state += ` · ${Math.round(d.power || 0)}\u00a0W`;
       const seen = DS.seenText(d);
       const t = el("div", "rv-tile " + v.cls + (v.isOn ? " on" : "") + (shut ? " locked" : "") + (g.plug ? " plug" : ""));
-      t.tabIndex = 0; t.setAttribute("role", "button"); t.dataset.fk = "t:" + d.id;
+      t.tabIndex = 0; t.setAttribute("role", "button"); t.dataset.fk = "t:" + d.id; t.dataset.id = d.id;
       if (v.connectivity !== "offline") t.setAttribute("aria-pressed", String(v.isOn));
       t.setAttribute("aria-label", `${full || short}, ${v.text}${seen ? ", " + seen : ""}${shut ? ", bloqueado" : ""}`);
       const ic = el("span", "rv-ic"); ic.innerHTML = g.plug ? PLUG : BULB;
@@ -246,6 +246,21 @@
       if (!wrap.isConnected && st.mounted) return false;
       if (st.holding || st.sliding) { st.dirty = true; return; }
       st.dirty = false;
+      // Clave visible (tablet): si solo cambiaron W/lastSeenAt no se rehacen las tarjetas;
+      // los W del enchufe se actualizan en el sitio.
+      const TK = window.NexusTablet;
+      if (TK) {
+        const key = TK.roomsKey(devs(), roomOf, locks.openKeys(), A.note || null);
+        if (st.mounted && key === st.key) {
+          for (const d of devs()) {
+            if (d.kind !== "plug" || !d.on) continue;
+            const tileEl = cards.querySelector(`[data-id="${CSS.escape(d.id)}"] .rv-tstate`);
+            if (tileEl) { const v = DS.view(d); tileEl.textContent = v.text + (d.power != null ? ` · ${Math.round(d.power || 0)}\u00a0W` : ""); }
+          }
+          return;
+        }
+        st.key = key;
+      }
       const fk = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.fk : null;
       const groups = DS.groupRooms(devs(), roomOf);
       paintTop(groups);

@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const W = 40, H = 30, EVERY_MS = 1000;
+  const W = 40, H = 30, EVERY_MS = 2000; // 2 s basta para presencia y gasta la mitad
   const NIGHT_PEEK = 0.15, NIGHT_PEEK_MS = 20000;   // de noche: brillo al acercarse
   const DAY_IDLE_MS = 10 * 60 * 1000, DAY_DIM = 0.12; // de día: atenuar sin nadie
   let N = null, stream = null, video = null, ctx = null, prev = null, timer = null;
@@ -17,7 +17,7 @@
   const enabled = () => { try { return localStorage.getItem("nexus.sensor") !== "off"; } catch { return true; } };
   const isApp = () => !!(window.NexusAndroid && window.NexusAndroid.setBrightness);
   const night = () => document.body.classList.contains("night");
-  const busy = () => !!document.querySelector(".ring, .cook");
+  const busy = () => !!document.querySelector(".ring, .cook, .sheet-wrap, body.talking");
 
   async function start() {
     if (stream || !enabled() || !isApp() || !navigator.mediaDevices) return;
@@ -44,6 +44,7 @@
 
   function tick() {
     if (!video || video.readyState < 2 || document.hidden) return;
+    if (busy()) { lastMotion = Date.now(); return; } // con hoja/conversación no se procesa imagen
     ctx.drawImage(video, 0, 0, W, H);
     const d = ctx.getImageData(0, 0, W, H).data;
     const g = new Uint8Array(W * H);
@@ -86,7 +87,10 @@
     if (N && N.applyMode) N.applyMode(true); else setB(-1); // vuelve el brillo que toque (noche o día)
   }
 
+  let inited = false;
   function init(ctxN) {
+    if (inited) return;
+    inited = true;
     N = ctxN;
     document.addEventListener("pointerdown", () => { lastTouch = Date.now(); if (state === "dim") restore(); }, { passive: true, capture: true });
     // Con Spotify/YouTube delante se suelta la cámara
