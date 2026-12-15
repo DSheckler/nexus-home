@@ -447,7 +447,13 @@
       devices: () => bulbs,
       roomOf: (d) => roomOf(d),
       locks,
-      send: (cmd) => apply(cmd),
+      // Si todas fallan, apply() lanza el error de siempre; si fallan algunas, se dice cuántas.
+      // settled: los datos ya quedaron como están (las que fallaron volvieron atrás).
+      send: async (cmd) => {
+        const r = await apply(cmd);
+        const msg = r && r.failed ? DS.partialMessage(r.count + r.failed, r.failed) : "";
+        return { settled: true, msg: msg ? msg + " Las que no respondieron quedaron como estaban." : "" };
+      },
       retryLabel: "Reintentar",
       // Aquí sí se consulta directo al aparato
       retry: async (id) => {

@@ -70,7 +70,8 @@
       if (typeof cmd.on === "boolean") for (const d of list) st.overlay.set(d.id, { on: cmd.on, until: Date.now() + 12000, sent: false });
       render();
       return Promise.resolve().then(() => A.send({ ids, ...cmd })).then((r) => {
-        for (const id of ids) { const x = st.overlay.get(id); if (x) x.sent = true; }
+        // settled: el adaptador ya dejó los datos como quedaron (p. ej. la tablet con fallos parciales)
+        for (const id of ids) { if (r && r.settled) st.overlay.delete(id); else { const x = st.overlay.get(id); if (x) x.sent = true; } }
         if (r && r.msg) say(r.msg);
         render();
       }).catch((e) => {
@@ -220,8 +221,10 @@
       if (!g.plug) c.append(sliders(g, g.devices, shut));
       else c.append(el("small", "rv-idle", "Los enchufes van de a uno (pueden tener el refrigerador o el computador)."));
       // Mantener presionada la tarjeta también desbloquea; un toque en una tarjeta bloqueada explica cómo
+      // El botón Prender/Apagar y los sliders son de ellos: mantenerlos no desbloquea la tarjeta
       DS.pressable(c, { ms: HOLD_MS, onProgress: progress(c), onHold: () => unlock(g.key),
-        onTap: (e) => { if (e.target && e.target.closest && e.target.closest("input, button")) return; if (locks.isLocked(g.key)) say(lockedMsg(g.key)); } });
+        ignore: (e) => DS.fromControl(e, c),
+        onTap: () => { if (locks.isLocked(g.key)) say(lockedMsg(g.key)); } });
       return c;
     }
 

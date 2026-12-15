@@ -94,3 +94,12 @@ test("ids: limpieza (strings acotados, sin repetir, máximo 40)", () => {
   assert.equal(DS.cleanIds(Array.from({ length: 100 }, (_, i) => "id" + i)).length, DS.MAX_IDS);
   assert.equal(DS.cleanIds("a"), null);
 });
+
+test("mensaje de fallos parciales", () => {
+  assert.equal(DS.partialMessage(4, 1), "3 de 4 respondieron; 1 no respondió.");
+  assert.equal(DS.partialMessage(4, 3), "1 de 4 respondió; 3 no respondieron.");
+  assert.equal(DS.partialMessage(4, 0), "");
+  assert.equal(DS.partialMessage(3, 3), "Ninguno de los 3 respondió.");
+  assert.equal(DS.partialMessage(0, 0), "");
+  assert.equal(DS.partialMessage(2, 9), "Ninguno de los 2 respondió.", "nunca más fallos que aparatos");
+});

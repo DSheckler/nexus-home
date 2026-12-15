@@ -29,7 +29,8 @@ funciona normal. Un gesto sin cierre caduca a los 15 s.
 ## Vista Habitaciones (`public/js/roomsview.js`)
 
 Una tarjeta por habitación (solo luces) y una para los enchufes, con el mismo estado, candados y reglas
-que el plano. Se usa en tres lugares, con un «adaptador» que sabe mandar las órdenes:
+que el plano de la tablet (el Plano de respaldo sin app es distinto; ver «Límite actual» más abajo).
+Se usa en tres lugares, con un «adaptador» que sabe mandar las órdenes:
 
 - Tablet con la app: Casa → «Plano | Habitaciones» (Plano por defecto) y la hoja Luces (`NexusLights.roomsAdapter()`;
   la orden va directo a los aparatos y «Reintentar» consulta el aparato).
@@ -40,8 +41,11 @@ que el plano. Se usa en tres lugares, con un «adaptador» que sabe mandar las �
 En cada tarjeta: resumen en palabras («1 encendida · 1 sin conexión»), candado, mosaicos por aparato con
 estado escrito e insignia (verde en línea, gris comprobando, rojo + «!» + «Sin conexión»), y si se sabe,
 «sin conexión desde hace X» / «última respuesta hace X» (minutos, horas o días; nunca más preciso).
-Brillo y tono solo cambian luces prendidas y en línea (ajustar no prende ninguna). Mantener presionada la
-tarjeta, su candado o un aparato desbloquea ese sector; tocar el candado abierto lo bloquea.
+Brillo y tono solo cambian luces prendidas y en línea (ajustar no prende ninguna). Mantener presionada una
+zona libre de la tarjeta, su candado o un aparato desbloquea ese sector; tocar el candado abierto lo bloquea.
+Mantener el botón Prender/Apagar o un slider es gesto de ese control: no desbloquea la tarjeta
+(`pressable({ ignore })` + `fromControl`). Si una orden a varias luces falla en parte, la tablet dice
+«3 de 4 respondieron; 1 no respondió» (`partialMessage`); si fallan todas, el error de siempre.
 
 Lógica compartida en `devstate.js`: `groupRooms`, `roomSummary`, `seenText`, `sectorOf`, `zoneColor`,
 `cleanIds`, `idsTargets` (probados en `test/rooms.test.js`).
@@ -61,6 +65,29 @@ Servidor: `POST /api/lights/state` guarda `connectivity` (solo online|checking|o
 `lastSeenAt` (número entre hace ~400 días y +5 min); `off` sigue para el celular. `GET /api/lights`,
 al refrescar desde la nube de Shelly, actualiza `connectivity`, `off` y `lastSeenAt`
 (`src/lightstate.js`, probado en `test/lightstate.test.js`).
+
+## Límite actual: Plano de respaldo sin app
+
+Sin la app de la tablet (navegador), **Habitaciones** usa los candados y reglas de esta página, pero el
+**Plano de respaldo** (`floorPlan` en `home.js`, aparatos de `/api/devices`) todavía **no tiene candado**:
+un toque prende o apaga directo. No tienen las mismas reglas; se corregirá en una tanda posterior.
+
+## Publicar Plano vivo A+B (VERSION 1.41.0) y volver atrás
+
+Las órdenes con ids necesitan la tablet nueva: una tablet con código anterior las ignora (`#ids`),
+así que servidor y página deben quedar publicados juntos y la tablet tiene que recargar.
+
+1. **Antes:** anotar la versión actual de Cloudflare (`npx wrangler deployments list`; la primera es la activa).
+2. Desplegar **servidor y assets juntos** desde la rama validada (`npx wrangler deploy`; publica `src/` y
+   `public/` en el mismo paso). No desplegar desde una copia con cambios sin commit.
+3. Dejar la hoja **Casa cerrada** en la tablet (y ninguna otra hoja ni alarma sonando): la tablet consulta
+   `/api/health` y recarga sola al ver otra `version`, pero no mientras hay una hoja abierta (`app.js`).
+4. **Comprobar que la tablet cargó 1.41.0** antes de probar desde el celular órdenes con ids
+   (Habitaciones, «todas»): `/api/health` debe decir `1.41.0` y, en la tablet, Casa debe mostrar el selector
+   «Plano | Habitaciones» (la versión anterior no lo tiene).
+5. Si algo falla: volver a la versión anotada (`npx wrangler rollback <id-de-versión>`), y **no seguir
+   probando órdenes con ids desde el celular** hasta confirmar que el rollback quedó activo y que la tablet
+   recargó la versión anterior.
 
 ## Tandas
 

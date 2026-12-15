@@ -171,3 +171,57 @@ test("un gesto colgado (nunca llegó el final) se descarta tras 15 s", () => {
   tap(5);
   assert.deepEqual(log, ["p+", "p-", "hold", "p+", "p-", "tap"]);
 });
+
+// Tarjeta con controles propios (botón Prender/Apagar, sliders): el gesto es del control, no de la tarjeta
+function cardSetup() {
+  const el = fakeEl(), tm = fakeTimers(), log = [];
+  const node = (tag, parent) => ({ tag, parent, closest(sel) {
+    const tags = sel.split(",").map((x) => x.trim().replace(/\[.*\]$/, ""));
+    for (let n = this; n; n = n.parent) if (tags.includes(n.tag)) return n;
+    return null; } });
+  const card = node("section", null);
+  const button = node("button", card), slider = node("input", card), free = node("div", card), label = node("span", button);
+  DS.pressable(el, { ms: 600, setTimer: tm.setTimer, clearTimer: tm.clearTimer, now: tm.now,
+    ignore: (e) => DS.fromControl(e, card), onTap: () => log.push("tap"), onHold: () => log.push("hold") });
+  return { el, tm, log, card, button, slider, free, label };
+}
+
+test("tarjeta: mantener el botón Prender/Apagar no desbloquea ni hace doble acción", () => {
+  const { el, tm, log, label } = cardSetup();
+  const down = el.fire("pointerdown", { target: label });
+  tm.advance(900);
+  el.fire("pointerup", { target: label });
+  const click = el.fire("click", { target: label });
+  assert.deepEqual(log, [], "ni hold ni toque de la tarjeta");
+  assert.equal(tm.count(), 0);
+  assert.equal(click.prevented, false, "el click llega al botón y hace su orden");
+  assert.equal(down.stopped, false);
+});
+
+test("tarjeta: arrastrar o mantener un slider no desbloquea; el teclado del slider tampoco", () => {
+  const { el, tm, log, slider } = cardSetup();
+  el.fire("pointerdown", { target: slider });
+  tm.advance(1200);
+  el.fire("pointerup", { target: slider });
+  const k = el.fire("keydown", { target: slider, key: "l" });
+  const sp = el.fire("keydown", { target: slider, key: " " });
+  assert.deepEqual(log, []);
+  assert.equal(k.prevented || sp.prevented, false, "las teclas siguen siendo del slider");
+});
+
+test("tarjeta: mantener una zona libre sí desbloquea (y su click no cuenta como toque)", () => {
+  const { el, tm, log, free, card } = cardSetup();
+  el.fire("pointerdown", { target: free });
+  tm.advance(600);
+  el.fire("pointerup", { target: free });
+  el.fire("click", { target: free });
+  assert.deepEqual(log, ["hold"]);
+  el.fire("pointerdown", { target: card }); el.fire("pointerup", { target: card }); el.fire("click", { target: card });
+  assert.deepEqual(log, ["hold", "tap"], "toque en la tarjeta misma");
+});
+
+test("fromControl: sin target o el propio elemento no es control", () => {
+  assert.equal(DS.fromControl({}, null), false);
+  const root = { closest: () => root };
+  assert.equal(DS.fromControl({ target: root }, root), false);
+});

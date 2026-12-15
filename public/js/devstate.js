@@ -215,6 +215,15 @@
     return list.length > 1 ? list.filter((d) => !isPlug(d)) : list;
   }
 
+  // Resultado de una orden a varios aparatos: «3 de 4 respondieron; 1 no respondió». Sin fallos: ""
+  function partialMessage(total, failed) {
+    const n = Math.max(0, Math.floor(Number(total) || 0)), f = Math.min(n, Math.max(0, Math.floor(Number(failed) || 0)));
+    if (!f || !n) return "";
+    if (f === n) return n === 1 ? "No respondió." : `Ninguno de los ${n} respondió.`;
+    const ok = n - f;
+    return `${ok} de ${n} ${ok === 1 ? "respondió" : "respondieron"}; ${f} no ${f === 1 ? "respondió" : "respondieron"}.`;
+  }
+
   // ---------- mantener presionado (pantalla) ----------
   // el: elemento. onHold() tras ms sin mover el dedo; onTap() si se suelta antes.
   // onProgress(true|false) para dibujar el progreso. enabled() permite apagarlo (p. ej. al ubicar luces).
@@ -225,6 +234,16 @@
   // - Tras un «mantener» se ignora solo el click de ese mismo gesto; el próximo gesto parte limpio.
   // - Si un gesto quedó colgado (el elemento no recibió el final), se descarta tras staleMs.
   // setTimer/clearTimer/now se pueden inyectar para los tests.
+  // ¿El evento viene de un control propio (botón, slider, enlace…) dentro del elemento?
+  // Entonces es de ese control: la tarjeta que lo contiene no lo toma como toque ni como «mantener».
+  const CONTROLS = "button, input, select, textarea, a[href]";
+  function fromControl(e, root) {
+    const t = e && e.target;
+    if (!t || t === root || typeof t.closest !== "function") return false;
+    const c = t.closest(CONTROLS);
+    return !!c && c !== root;
+  }
+
   function pressable(el, opts) {
     const ms = opts.ms || 600;
     const staleMs = opts.staleMs || 15000;
@@ -232,6 +251,7 @@
     const clearT = opts.clearTimer || ((t) => clearTimeout(t));
     const now = opts.now || (() => Date.now());
     const enabled = opts.enabled || (() => true);
+    const ignore = opts.ignore || (() => false); // eventos que pertenecen a otro control (no se tocan)
     let timer = null, pid = null, startAt = 0, sx = 0, sy = 0, swallowClick = false;
     const progress = (on) => { if (opts.onProgress) opts.onProgress(on); };
     const stopTimer = () => { if (timer !== null) { clearT(timer); timer = null; progress(false); } };
@@ -241,7 +261,7 @@
     const busy = () => pid !== null && now() - startAt < staleMs;
 
     el.addEventListener("pointerdown", (e) => {
-      if (!enabled() || (e.button != null && e.button > 0)) return;
+      if (!enabled() || (e.button != null && e.button > 0) || ignore(e)) return;
       e.stopPropagation(); // un candado dentro de una habitación no activa también la habitación
       if (busy() && !mine(e)) return; // otro dedo mientras el primero sigue apoyado: se ignora
       end();
@@ -260,9 +280,9 @@
     el.addEventListener("pointerup", (e) => { if (mine(e)) end(); });
     el.addEventListener("pointercancel", (e) => { if (mine(e)) end(); });
     el.addEventListener("pointerleave", (e) => { if (mine(e)) end(); });
-    el.addEventListener("contextmenu", (e) => { if (enabled()) e.preventDefault(); });
+    el.addEventListener("contextmenu", (e) => { if (enabled() && !ignore(e)) e.preventDefault(); });
     el.addEventListener("click", (e) => {
-      if (!enabled()) return;
+      if (!enabled() || ignore(e)) return;
       e.stopPropagation();
       // Click de otro dedo mientras el primero sigue apoyado, o el click de un «mantener»: no es un toque
       if (busy()) { if (e.preventDefault) e.preventDefault(); return; }
@@ -271,7 +291,7 @@
     });
     // Teclado: Enter o Espacio = toque; Mayús+Enter o «L» = desbloquear (alternativa a mantener presionado)
     el.addEventListener("keydown", (e) => {
-      if (!enabled()) return;
+      if (!enabled() || ignore(e)) return;
       if (["l", "L", "Enter", " "].includes(e.key)) e.stopPropagation();
       if (e.key === "l" || e.key === "L" || (e.key === "Enter" && e.shiftKey)) { e.preventDefault(); opts.onHold(e); }
       else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (opts.onTap) opts.onTap(e); }
@@ -280,5 +300,5 @@
   }
 
   return { FAILS_TO_OFFLINE, connectivityOf, normalize, nextConnectivity, markSeen, view, offlineMessage, fold, PLUGS, roomKey, SectorLocks, bulkTargets, pressable,
-    ZONE_COLORS, PLUG_COLOR, zoneColor, sectorOf, groupRooms, roomSummary, agoText, seenText, MAX_IDS, cleanIds, idsTargets };
+    ZONE_COLORS, PLUG_COLOR, zoneColor, sectorOf, groupRooms, roomSummary, agoText, seenText, MAX_IDS, cleanIds, idsTargets, fromControl, partialMessage };
 });

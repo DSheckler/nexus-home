@@ -132,3 +132,16 @@ test("tablet: una tablet nueva no confunde «#ids» de una orden vieja con «tod
   const { L } = load(DEVICES());
   await assert.rejects(L.apply({ target: "#ids", on: false }), /No encuentro/);
 });
+
+test("Habitaciones en la tablet: fallos parciales se dicen claro; si fallan todas, el error de siempre", async () => {
+  const { L, down } = load(DEVICES());
+  const A = L.roomsAdapter();
+  down.add("10.0.0.2");
+  const r = await A.send({ ids: ["l1", "l2"], on: false });
+  assert.equal(r.msg, "1 de 2 respondió; 1 no respondió. Las que no respondieron quedaron como estaban.");
+  assert.equal(r.settled, true);
+  const ok = await A.send({ ids: ["l1"], on: true });
+  assert.equal(ok.msg, "", "sin fallos no hay mensaje");
+  down.add("10.0.0.1");
+  await assert.rejects(A.send({ ids: ["l1", "l2"], on: true }), /No responden/);
+});
