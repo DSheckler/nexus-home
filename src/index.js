@@ -14,6 +14,7 @@ import { getDevices, controlDevice, setDeviceConfig } from "./devices.js";
 import { loadConfig, config } from "./config.js";
 import { notify, hubOf } from "./hub.js";
 import { cloudReady, cloudSet, cloudState } from "./shellycloud.js";
+import { cleanBulb, stateSig, mergeCloud } from "./lightstate.js";
 import { powerMonth, saveReading, deleteReading, getAppliances, saveAppliances, APPLIANCE_EXAMPLES } from "./consumption.js";
 import * as P from "./planner.js";
 import { getWeeklyBriefing } from "./weekly.js";
@@ -648,7 +649,8 @@ async function handleApi(request, env, url, ctx) {
     if (st && Array.isArray(st.bulbs) && cloudReady(env) && Date.now() - (st.at || 0) > 60000) {
       try {
         const real = await cloudState(env, st.bulbs);
-        for (const b of st.bulbs) { const x = real[b.id]; if (!x) continue; b.off = !x.online; if (x.on !== undefined) { b.on = x.on; b.power = Math.round(x.power || 0); if (x.brightness) b.brightness = x.brightness; if (x.ct) b.ct = x.ct; } }
+        const now = Date.now();
+        for (const b of st.bulbs) mergeCloud(b, real[b.id], now);
         st.cloud = true;
       } catch (e) { console.error("shelly cloud estado", e); }
     }
@@ -665,16 +667,14 @@ async function handleApi(request, env, url, ctx) {
     const b = await body(request);
     let st = null;
     if (Array.isArray(b.bulbs)) {
-      st = { at: Date.now(), bulbs: b.bulbs.slice(0, 40).map((x) => ({
-        id: String(x.id || "").slice(0, 40), kind: x.kind === "plug" ? "plug" : "light", name: String(x.name || "").slice(0, 40), room: String(x.room || "").slice(0, 40), on: !!x.on, off: !!x.off,
-        brightness: Math.max(0, Math.min(100, Number(x.brightness) || 0)), ct: Number(x.ct) || 0, power: Number(x.power) || 0 })) };
+      const now = Date.now();
+      st = { at: now, bulbs: b.bulbs.slice(0, 40).map((x) => cleanBulb(x || {}, now)) };
       if (Array.isArray(b.schedules)) st.schedules = b.schedules.slice(0, 60).map((x) => ({
         key: String(x.key || "").slice(0, 200), time: String(x.time || "").slice(0, 5), days: String(x.days || "").slice(0, 60), once: !!x.once,
         on: x.on !== false, enable: !!x.enable, label: String(x.label || "").slice(0, 80), plug: !!x.plug }));
       // Solo se guarda si cambió algo más que el consumo (el KV gratis tiene pocas escrituras al día)
       const old = await env.NEXUS_KV.get("lights", "json");
-      const sig = (o) => JSON.stringify({ b: ((o && o.bulbs) || []).map((x) => ({ ...x, power: 0 })), s: (o && o.schedules) || [] });
-      if (!old || sig(old) !== sig(st) || Date.now() - (old.at || 0) > 30 * 60 * 1000) await env.NEXUS_KV.put("lights", JSON.stringify(st));
+      if (!old || stateSig(old) !== stateSig(st) || Date.now() - (old.at || 0) > 30 * 60 * 1000) await env.NEXUS_KV.put("lights", JSON.stringify(st));
     }
     if (b.energy) await trackEnergy(env, b.energy);
     // La tablet cumplió una orden: la nube ya no necesita repetirla

@@ -9,7 +9,7 @@
     "deploy": "wrangler deploy",
     "tablet:reverse": "adb reverse tcp:8787 tcp:8787",
     "check": "node scripts/check.mjs",
-    "test": "node --test test/"
+    "test": "node scripts/test.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.86.0"

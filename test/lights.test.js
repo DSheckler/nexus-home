@@ -5,18 +5,20 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-function load(devices) {
+function load(devices, opt = {}) {
+  const later = (f) => (opt.delay ? setTimeout(f, opt.delay) : setImmediate(f));
   const store = new Map([["nexus.lights", JSON.stringify(devices)]]);
   const calls = [];
   const down = new Set();
   const win = {};
   const bridge = {
     lightCommand: () => true,
-    lightScan: (id) => { setImmediate(() => win.NexusLights.done(id, true, "[]")); return true; },
+    // La búsqueda en la red devuelve los aparatos que contestan (opt.scanFound), como objetos nuevos
+    lightScan: (id) => { later(() => win.NexusLights.done(id, true, JSON.stringify(opt.scanFound ? devices.filter((d) => !down.has(d.ip)) : []))); return true; },
     shellyRpc: (ip, method, params, id) => {
       calls.push({ ip, method, params: JSON.parse(params) });
       const dev = devices.find((d) => d.ip === ip);
-      setImmediate(() => {
+      later(() => {
         if (down.has(ip)) return win.NexusLights.done(id, false, "no responde");
         const st = { output: dev.on, brightness: 50, ct: 2700, apower: 1 };
         win.NexusLights.done(id, true, JSON.stringify(method.endsWith(".GetStatus") ? st : {}));
@@ -84,4 +86,32 @@ test("ids explícitos: solo cambian esos aparatos", async () => {
   await L.apply({ ids: ["l1"], on: false });
   const sets = calls.filter((c) => c.method.endsWith(".Set"));
   assert.deepEqual(sets.map((c) => c.ip), ["10.0.0.1"]);
+});
+
+test("poll: dos consultas a la vez son una sola y no cuentan como dos fallas", async () => {
+  const { L, calls, down } = load(DEVICES(), { delay: 40 });
+  down.add("10.0.0.2");
+  const a = L.poll(), b = L.poll();
+  assert.equal(a, b, "la segunda espera la misma consulta");
+  await Promise.all([a, b]);
+  assert.equal(calls.filter((c) => c.method.endsWith(".GetStatus")).length, 3, "una consulta por aparato");
+  assert.equal(L.list().find((x) => x.id === "l2").connectivity, "checking", "una sola falla: todavía no offline");
+  await L.poll();
+  assert.equal(L.list().find((x) => x.id === "l2").connectivity, "offline", "la siguiente consulta sí es la segunda falla");
+});
+
+test("tocar una luz: cambio al instante y, si la orden falla, vuelve a como estaba", async () => {
+  const { L, down } = load(DEVICES(), { scanFound: true });
+  down.add("10.0.0.1");
+  const p = L.apply({ target: "l1", on: false });
+  assert.equal(L.list().find((x) => x.id === "l1").on, false, "optimista");
+  await assert.rejects(p);
+  assert.equal(L.list().find((x) => x.id === "l1").on, true, "revertida aunque la búsqueda haya renovado la lista");
+});
+
+test("tocar una luz: si la orden funciona, queda el cambio", async () => {
+  const { L } = load(DEVICES());
+  await L.apply({ target: "l1", on: false });
+  assert.equal(L.list().find((x) => x.id === "l1").on, false);
+  assert.equal(L.list().find((x) => x.id === "l1").connectivity, "online");
 });

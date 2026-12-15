@@ -105,35 +105,60 @@
   }
 
   // Aparatos para «prender/apagar todas»: solo luces (nunca enchufes), solo de sectores abiertos
-  // y que contestan. keyOf(d) da el sector de cada aparato.
+  // y solo las que están en línea (online). Las que se están comprobando, sin datos o sin conexión
+  // quedan fuera: se reintentan o se tocan de a una. keyOf(d) da el sector de cada aparato.
   function bulkTargets(devices, keyOf, isLocked) {
-    return (devices || []).filter((d) => d.kind !== "plug" && !isLocked(keyOf(d)) && connectivityOf(d) !== "offline");
+    return (devices || []).filter((d) => d.kind !== "plug" && !isLocked(keyOf(d)) && connectivityOf(d) === "online");
   }
 
   // ---------- mantener presionado (pantalla) ----------
   // el: elemento. onHold() tras ms sin mover el dedo; onTap() si se suelta antes.
   // onProgress(true|false) para dibujar el progreso. enabled() permite apagarlo (p. ej. al ubicar luces).
+  // Reglas:
+  // - Se sigue un solo puntero (pointerId); otros dedos se ignoran mientras ese gesto está en curso.
+  // - Tras un «mantener», se ignora solo el click de ese mismo gesto. Si se suelta fuera (no llega click),
+  //   el próximo pointerdown limpia la marca: el toque siguiente funciona normal.
+  // - pointercancel / pointerleave / soltar limpian el estado y el temporizador.
+  // setTimer/clearTimer se pueden inyectar para los tests.
   function pressable(el, opts) {
     const ms = opts.ms || 600;
-    let t = null, sx = 0, sy = 0, held = false, active = false;
+    const setT = opts.setTimer || ((f, d) => setTimeout(f, d));
+    const clearT = opts.clearTimer || ((t) => clearTimeout(t));
     const enabled = opts.enabled || (() => true);
-    const stop = () => { clearTimeout(t); t = null; if (active && opts.onProgress) opts.onProgress(false); active = false; };
+    let timer = null, pid = null, sx = 0, sy = 0, swallowClick = false;
+    const progress = (on) => { if (opts.onProgress) opts.onProgress(on); };
+    // Termina el gesto en curso (sin toque ni «mantener»)
+    const cancel = () => {
+      if (timer !== null) { clearT(timer); timer = null; progress(false); }
+      pid = null;
+    };
+    const mine = (e) => pid !== null && e.pointerId === pid;
+
     el.addEventListener("pointerdown", (e) => {
       if (!enabled() || (e.button != null && e.button > 0)) return;
+      if (timer !== null && !mine(e)) return; // otro dedo mientras el primero mantiene: se ignora
       e.stopPropagation(); // un candado dentro de una habitación no activa también la habitación
-      held = false; sx = e.clientX; sy = e.clientY; active = true;
-      if (opts.onProgress) opts.onProgress(true);
-      t = setTimeout(() => { t = null; held = true; active = false; if (opts.onProgress) opts.onProgress(false); opts.onHold(e); }, ms);
+      cancel();
+      swallowClick = false; // gesto nuevo: un «mantener» anterior soltado fuera ya no suprime nada
+      pid = e.pointerId != null ? e.pointerId : 1; sx = e.clientX || 0; sy = e.clientY || 0;
+      progress(true);
+      timer = setT(() => {
+        timer = null; pid = null; swallowClick = true;
+        progress(false);
+        opts.onHold(e);
+      }, ms);
     });
-    el.addEventListener("pointermove", (e) => { if (t && Math.hypot(e.clientX - sx, e.clientY - sy) > 12) stop(); });
-    el.addEventListener("pointerup", () => { if (t) stop(); });
-    el.addEventListener("pointercancel", stop);
-    el.addEventListener("pointerleave", () => { if (t) stop(); });
+    el.addEventListener("pointermove", (e) => {
+      if (timer !== null && mine(e) && Math.hypot((e.clientX || 0) - sx, (e.clientY || 0) - sy) > 12) cancel();
+    });
+    el.addEventListener("pointerup", (e) => { if (mine(e)) cancel(); });
+    el.addEventListener("pointercancel", (e) => { if (pid === null || mine(e)) cancel(); });
+    el.addEventListener("pointerleave", (e) => { if (mine(e)) cancel(); });
     el.addEventListener("contextmenu", (e) => { if (enabled()) e.preventDefault(); });
     el.addEventListener("click", (e) => {
       if (!enabled()) return;
       e.stopPropagation();
-      if (held) { held = false; e.preventDefault(); return; }
+      if (swallowClick) { swallowClick = false; if (e.preventDefault) e.preventDefault(); return; }
       if (opts.onTap) opts.onTap(e);
     });
     // Teclado: Enter o Espacio = toque; Mayús+Enter o «L» = desbloquear (alternativa a mantener presionado)
@@ -143,6 +168,7 @@
       if (e.key === "l" || e.key === "L" || (e.key === "Enter" && e.shiftKey)) { e.preventDefault(); opts.onHold(e); }
       else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (opts.onTap) opts.onTap(e); }
     });
+    return { cancel, active: () => timer !== null };
   }
 
   return { FAILS_TO_OFFLINE, connectivityOf, normalize, nextConnectivity, markSeen, view, offlineMessage, fold, PLUGS, roomKey, SectorLocks, bulkTargets, pressable };

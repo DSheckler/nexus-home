@@ -180,7 +180,13 @@
     const before = list.map((b) => b.on);
     if (args.on !== undefined) { list.forEach((b) => { b.on = args.on; }); redraw(); }
     const res = await Promise.allSettled(list.map((b) => setOne(b, args)));
-    list.forEach((b, i) => { if (res[i].status !== "fulfilled") b.on = before[i]; DS.markSeen(bulbs.find((x) => x.id === b.id) || b, res[i].status === "fulfilled"); });
+    // Si falló, vuelve a como estaba. Se usa el aparato actual: una búsqueda en la red durante
+    // el reintento puede haber reemplazado la lista por copias.
+    list.forEach((b, i) => {
+      const cur = bulbs.find((x) => x.id === b.id) || b, ok = res[i].status === "fulfilled";
+      if (!ok) { b.on = before[i]; cur.on = before[i]; }
+      DS.markSeen(cur, ok);
+    });
     list.forEach((b, i) => {
       if (res[i].status !== "fulfilled") return;
       const cur = bulbs.find((x) => x.id === b.id);
@@ -195,8 +201,16 @@
     return { count: list.length - bad, failed: bad, on: args.on };
   }
 
-  // Estado real de cada una (por si alguien usó el interruptor o la app de Shelly)
-  async function poll() {
+  // Estado real de cada una (por si alguien usó el interruptor o la app de Shelly).
+  // Una sola consulta a la vez: si ya hay una en curso, las demás esperan esa misma
+  // (así dos consultas simultáneas no cuentan como dos fallas seguidas de un aparato).
+  let polling = null;
+  function poll() {
+    if (polling) return polling;
+    polling = pollOnce().finally(() => { polling = null; });
+    return polling;
+  }
+  async function pollOnce() {
     if (!bridge() || !bulbs.length || document.hidden) return;
     let lost = false;
     await Promise.all(bulbs.map(async (b) => {
@@ -871,8 +885,9 @@
       const k = keyOf(b);
       if (isLocked(k)) return say(lockedMsg(k));
       locks.touch(k);
-      b.on = !b.on; draw();
-      apply({ target: b.id, on: b.on }).catch((err) => { say(err.message); });
+      // apply() muestra el cambio al instante y, si la orden falla, vuelve la luz a como estaba
+      // (no se cambia b.on aquí: si no, el «antes» que guarda apply ya sería el valor nuevo)
+      apply({ target: b.id, on: !b.on }).catch((err) => { say(err.message); draw(); });
     }
 
     function attach(g, svg, b, p, H) {

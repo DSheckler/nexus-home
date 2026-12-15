@@ -17,8 +17,17 @@ La sección Casa tendrá tres vistas con el mismo estado: **Plano** (principal e
 Un sector por habitación y uno para todos los enchufes. Todo parte bloqueado. Mantener presionado
 ~0,6 s una habitación, su candado o una luz desbloquea solo ese sector 30 s; usarlo renueva el plazo.
 Teclado: foco en el candado o la luz y tecla «L» (o Mayús+Enter).
-«Prender/Apagar todas» solo actúa en luces de sectores abiertos que contestan; los enchufes nunca
-se apagan en grupo.
+«Prender/Apagar todas» solo actúa en luces de sectores abiertos que están **en línea** (`online`).
+Las que están en «Comprobando…» (`checking`), sin datos (`unknown`) o «Sin conexión» (`offline`) quedan
+fuera; se reintentan o se tocan de a una. Los enchufes nunca se apagan en grupo.
+
+«Mantener presionado» sigue un solo dedo (pointerId) e ignora otros mientras dura; tras desbloquear,
+solo se ignora el click de ese mismo gesto (si se suelta fuera, el siguiente toque funciona normal).
+
+Servidor: `POST /api/lights/state` guarda `connectivity` (solo online|checking|offline|unknown) y
+`lastSeenAt` (número entre hace ~400 días y +5 min); `off` sigue para el celular. `GET /api/lights`,
+al refrescar desde la nube de Shelly, actualiza `connectivity`, `off` y `lastSeenAt`
+(`src/lightstate.js`, probado en `test/lightstate.test.js`).
 
 ## Tandas
 

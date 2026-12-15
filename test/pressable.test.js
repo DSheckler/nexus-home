@@ -1,0 +1,114 @@
+// «Mantener presionado» con un elemento y eventos simulados (sin navegador)
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const DS = require("../public/js/devstate.js");
+
+function fakeEl() {
+  const on = new Map();
+  return {
+    addEventListener: (t, f) => { if (!on.has(t)) on.set(t, []); on.get(t).push(f); },
+    fire(type, props) {
+      const e = { type, button: 0, pointerId: 1, clientX: 0, clientY: 0, stopped: false, prevented: false,
+        stopPropagation() { this.stopped = true; }, preventDefault() { this.prevented = true; }, ...(props || {}) };
+      for (const f of on.get(type) || []) f(e);
+      return e;
+    },
+  };
+}
+function fakeTimers() {
+  let t = 0, seq = 0; const live = new Map();
+  return {
+    setTimer: (f, ms) => { const id = ++seq; live.set(id, { at: t + ms, f }); return id; },
+    clearTimer: (id) => live.delete(id),
+    advance(ms) { t += ms; for (const [id, x] of [...live]) if (x.at <= t && live.has(id)) { live.delete(id); x.f(); } },
+    count: () => live.size,
+  };
+}
+function setup() {
+  const el = fakeEl(), tm = fakeTimers(), log = [];
+  const ctl = DS.pressable(el, { ms: 600, setTimer: tm.setTimer, clearTimer: tm.clearTimer,
+    onTap: () => log.push("tap"), onHold: () => log.push("hold"), onProgress: (v) => log.push(v ? "p+" : "p-") });
+  // Toque completo: pointerdown, pointerup y click (como el navegador)
+  const tap = (id = 1) => { el.fire("pointerdown", { pointerId: id }); el.fire("pointerup", { pointerId: id }); el.fire("click"); };
+  return { el, tm, log, ctl, tap };
+}
+
+test("toque corto: solo onTap, sin temporizadores vivos", () => {
+  const { tm, log, tap } = setup();
+  tap();
+  assert.deepEqual(log, ["p+", "p-", "tap"]);
+  assert.equal(tm.count(), 0);
+});
+
+test("mantener ~600 ms: onHold una vez y el click de ese gesto no cuenta como toque", () => {
+  const { el, tm, log } = setup();
+  el.fire("pointerdown");
+  tm.advance(599);
+  assert.deepEqual(log, ["p+"], "aún no");
+  tm.advance(1);
+  assert.deepEqual(log, ["p+", "p-", "hold"]);
+  el.fire("pointerup");
+  const c = el.fire("click");
+  assert.equal(c.prevented, true);
+  assert.deepEqual(log, ["p+", "p-", "hold"], "el click del mismo gesto se ignora");
+  assert.equal(tm.count(), 0);
+});
+
+test("mantener, soltar fuera (sin click) y luego tocar: el toque siguiente funciona", () => {
+  const { el, tm, log, tap } = setup();
+  el.fire("pointerdown");
+  tm.advance(600);
+  el.fire("pointerleave"); // el dedo sale y suelta afuera: no llega pointerup ni click al elemento
+  tap();
+  assert.deepEqual(log, ["p+", "p-", "hold", "p+", "p-", "tap"]);
+});
+
+test("cancelación: pointercancel o pointerleave limpian sin onHold ni temporizador vivo", () => {
+  for (const kind of ["pointercancel", "pointerleave"]) {
+    const { el, tm, log } = setup();
+    el.fire("pointerdown");
+    tm.advance(300);
+    el.fire(kind);
+    assert.equal(tm.count(), 0, kind + ": temporizador limpio");
+    tm.advance(1000);
+    assert.deepEqual(log, ["p+", "p-"], kind + ": sin hold");
+  }
+});
+
+test("moverse más de 12 px cancela el mantener", () => {
+  const { el, tm, log } = setup();
+  el.fire("pointerdown", { clientX: 0, clientY: 0 });
+  el.fire("pointermove", { clientX: 20, clientY: 0 });
+  tm.advance(1000);
+  assert.deepEqual(log, ["p+", "p-"]);
+});
+
+test("segundo puntero: se ignora mientras el primero mantiene", () => {
+  const { el, tm, log } = setup();
+  el.fire("pointerdown", { pointerId: 1 });
+  tm.advance(300);
+  el.fire("pointerdown", { pointerId: 2 });
+  el.fire("pointerup", { pointerId: 2 });
+  el.fire("pointercancel", { pointerId: 2 });
+  el.fire("pointerleave", { pointerId: 2 });
+  tm.advance(300);
+  assert.deepEqual(log, ["p+", "p-", "hold"], "el primer dedo completa su mantener");
+  assert.equal(tm.count(), 0);
+});
+
+test("teclado: L y Mayús+Enter desbloquean; Enter y Espacio tocan", () => {
+  const { el, log } = setup();
+  el.fire("keydown", { key: "l" });
+  el.fire("keydown", { key: "Enter", shiftKey: true });
+  el.fire("keydown", { key: "Enter" });
+  el.fire("keydown", { key: " " });
+  assert.deepEqual(log, ["hold", "hold", "tap", "tap"]);
+});
+
+test("desactivado (ubicando luces): no hace nada", () => {
+  const el = fakeEl(), tm = fakeTimers(), log = [];
+  DS.pressable(el, { setTimer: tm.setTimer, clearTimer: tm.clearTimer, enabled: () => false, onTap: () => log.push("tap"), onHold: () => log.push("hold") });
+  el.fire("pointerdown"); tm.advance(1000); el.fire("click"); el.fire("keydown", { key: "l" });
+  assert.deepEqual(log, []);
+  assert.equal(tm.count(), 0);
+});

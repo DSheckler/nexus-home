@@ -135,3 +135,15 @@ test("sectores: la clave no depende de mayúsculas ni tildes", () => {
   assert.equal(DS.roomKey("Salón"), DS.roomKey("salon"));
   assert.equal(DS.roomKey(""), "room:sin nombre");
 });
+
+test("«todas» solo incluye aparatos en línea: fuera los que se comprueban, sin datos o sin conexión", () => {
+  const devs = [
+    { id: "on", kind: "light", room: "Cocina", connectivity: "online" },
+    { id: "chk", kind: "light", room: "Cocina", connectivity: "checking" },
+    { id: "unk", kind: "light", room: "Cocina" },
+    { id: "off", kind: "light", room: "Cocina", connectivity: "offline" },
+    { id: "old", kind: "light", room: "Cocina", off: false },
+  ];
+  const ids = DS.bulkTargets(devs, (d) => DS.roomKey(d.room), () => false).map((d) => d.id);
+  assert.deepEqual(ids, ["on", "old"], "formato antiguo con off:false cuenta como en línea");
+});
