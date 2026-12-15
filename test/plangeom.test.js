@@ -289,3 +289,53 @@ test("tamaños sincronizados: CSS de nombre y estado = constantes de plangeom", 
   assert.match(css, new RegExp(`\\.plan \\.lamp-name \\{[^}]*font-size: ${G.NAME}px`));
   assert.match(css, new RegExp(`\\.plan \\.lamp-state \\{[^}]*font-size: ${G.STATE}px`));
 });
+
+// ── 1.41.4: habitaciones más grandes y separadas (solo para mirar) ─────────────────────────────
+const L_PLAN = () => ({ width: 100, height: 90, rooms: [
+  room("Pieza A", 1, 1, 30, 32), room("Cocina", 32, 1, 34, 32), room("Pieza B", 67, 1, 24, 32),
+  room("Entrada", 49, 34, 12, 23), room("Baño", 49, 58, 12, 23), room("Living", 62, 35, 29, 47),
+], marks: { a: { x: 45, y: 11 }, b: { x: 75, y: 60 }, c: { x: 55, y: 70 } } });
+const roomsGap = (rs) => {
+  let m = Infinity;
+  for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) {
+    const a = rs[i], b = rs[j];
+    m = Math.min(m, Math.max(a.x - (b.x + b.w), b.x - (a.x + a.w), a.y - (b.y + b.h), b.y - (a.y + a.h)));
+  }
+  return m;
+};
+const scaleIn = (vb, aspect) => Math.min(aspect / vb.w, 1 / vb.h);
+
+test("distribución: las habitaciones quedan separadas por un pasillo y no se encima ninguna", () => {
+  const p = L_PLAN();
+  assert.ok(roomsGap(p.rooms) <= 1, "el plano de ejemplo tiene habitaciones casi pegadas");
+  for (const aspect of [1.93, 1.6, 1.0]) {
+    const a = G.arrange(p, aspect);
+    assert.ok(roomsGap(a.plan.rooms) >= G.ROOM_GAP - 1e-6, `pasillo con aspecto ${aspect}: ${roomsGap(a.plan.rooms)}`);
+  }
+});
+
+test("distribución: en pantalla ancha un plano en L pone sus filas lado a lado y se ve más grande", () => {
+  const p = L_PLAN(), a = G.arrange(p, 1.93);
+  assert.equal(a.sideBySide, true);
+  const before = scaleIn(G.viewBox(p, Object.values(p.marks)), 1.93), after = scaleIn(G.viewBox(a.plan, Object.values(p.marks).map(a.point)), 1.93);
+  assert.ok(after / before > 1.1, `crece ${(after / before).toFixed(2)}×`);
+  // En una pantalla cuadrada no conviene: conserva la forma real (solo separa)
+  assert.equal(G.arrange(p, 1.0).sideBySide, false);
+});
+
+test("distribución: cada habitación conserva tamaño y forma, y cada luz sigue dentro de su habitación", () => {
+  const p = L_PLAN(), a = G.arrange(p, 1.93);
+  p.rooms.forEach((r, i) => { assert.equal(a.plan.rooms[i].w, r.w); assert.equal(a.plan.rooms[i].h, r.h); assert.equal(a.plan.rooms[i].name, r.name); });
+  const inside = (pl, q) => pl.rooms.find((r) => q.x >= r.x && q.x <= r.x + r.w && q.y >= r.y && q.y <= r.y + r.h);
+  for (const q of Object.values(p.marks)) assert.equal(inside(a.plan, a.point(q)).name, inside(p, q).name);
+});
+
+test("distribución: no toca lo guardado y es determinista", () => {
+  const p = L_PLAN(), saved = JSON.stringify(p);
+  const a1 = G.arrange(p, 1.93), a2 = G.arrange(L_PLAN(), 1.93);
+  assert.equal(JSON.stringify(p), saved, "plan y marcas guardados intactos");
+  assert.deepEqual(a1.plan.rooms, a2.plan.rooms);
+  // Una sola habitación o sin habitaciones: igual que antes
+  assert.equal(G.arrange({ rooms: [room("Única", 0, 0, 10, 10)] }, 2).moved, false);
+  assert.equal(G.arrange({}, 2).moved, false);
+});

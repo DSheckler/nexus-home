@@ -1044,21 +1044,26 @@
   // Sus reglas de control no cambian aquí (todavía sin candado; ver docs/plano-vivo.md).
   function floorPlan(plan, devices) {
     const W = plan.width || 100, H = plan.height || 60, G = window.NexusPlanGeom;
+    // Misma distribución que la tablet: habitaciones separadas y, si conviene, filas lado a lado
+    // (solo para mirar; lo guardado no cambia)
+    const A = G && G.arrange ? G.arrange(plan, 1.93) : null;
+    const P = A ? A.plan : plan, at0 = (p) => (A ? A.point(p) : p);
+    const marks = Object.fromEntries(Object.entries(plan.marks || {}).map(([k, p]) => [k, at0(p)]));
     const known = new Set(devices.map((d) => d.key));
-    const pts = Object.entries(plan.marks || {}).filter(([k]) => known.has(k)).map(([, p]) => p);
-    const vb = G ? G.viewBox(plan, pts) : null;
+    const pts = Object.entries(marks).filter(([k]) => known.has(k)).map(([, p]) => p);
+    const vb = G ? G.viewBox(P, pts) : null;
     const svg = svgEl("svg", { viewBox: G ? G.viewBoxAttr(vb) : `0 0 ${W} ${H}`, preserveAspectRatio: "xMidYMid meet", class: "plan", role: "img", "aria-label": "Plano de la casa" });
-    for (const r of plan.rooms) {
+    for (const r of P.rooms) {
       svg.append(svgEl("rect", { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.8, class: "room" }));
       svg.append(svgEl("text", { x: r.x + 1.6, y: r.y + 3.4, class: "room-name" }, r.name));
     }
     const byKey = new Map(devices.map((d) => [d.key, d]));
     // Nombre y «Sin conexión» sin encimarse ni salirse de su habitación (misma regla que la tablet)
-    const roomOfPt = (x, y) => (plan.rooms || []).find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+    const roomOfPt = (x, y) => (P.rooms || []).find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
     const offline = (d) => (window.NexusDevState ? window.NexusDevState.view(d).connectivity : d.online === false ? "offline" : "online") === "offline";
-    const items = Object.entries(plan.marks || {}).filter(([k]) => byKey.has(k)).map(([k, p]) => ({ id: k, x: p.x, y: p.y, text: G ? G.plainName(byKey.get(k).name, byKey.get(k).kind === "plug") : byKey.get(k).name, state: offline(byKey.get(k)) ? "Sin conexión" : "", area: G && G.roomArea(roomOfPt(p.x, p.y)) }));
-    const where = G ? G.labelLayout(items, { obstacles: G.roomObstacles(plan.rooms), bounds: vb }) : new Map();
-    for (const [key, pos] of Object.entries(plan.marks || {})) {
+    const items = Object.entries(marks).filter(([k]) => byKey.has(k)).map(([k, p]) => ({ id: k, x: p.x, y: p.y, text: G ? G.plainName(byKey.get(k).name, byKey.get(k).kind === "plug") : byKey.get(k).name, state: offline(byKey.get(k)) ? "Sin conexión" : "", area: G && G.roomArea(roomOfPt(p.x, p.y)) }));
+    const where = G ? G.labelLayout(items, { obstacles: G.roomObstacles(P.rooms), bounds: vb }) : new Map();
+    for (const [key, pos] of Object.entries(marks)) {
       const d = byKey.get(key);
       if (!d) continue;
       const at = where.get(key) || { pos: "below", dx: 0, dy: 5.4, lines: [d.name], state: { dx: 0, dy: 7.8 } }, lbl = at.pos;

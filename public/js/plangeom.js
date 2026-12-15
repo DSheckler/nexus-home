@@ -248,6 +248,88 @@
     return out;
   }
 
+  // Distribución para mirar (no cambia lo guardado): separa las habitaciones con un pasillo y, si la
+  // pantalla es ancha y el plano alto (p. ej. en L), pone las filas de habitaciones una al lado de la
+  // otra para que se vean más grandes. Cada habitación solo se traslada (misma escala y forma) y sus
+  // aparatos se mueven con ella. Al ubicar luces se usa el plano real (sin esto).
+  // aspect = ancho/alto del escenario. Devuelve { plan, point(p), moved, sideBySide, gain }.
+  const ROOM_GAP = 2.4;
+  function arrange(plan, aspect, opts) {
+    const o = opts || {}, gap = o.gap != null ? o.gap : ROOM_GAP, tol = 0.6;
+    const rooms = ((plan && plan.rooms) || []).filter((r) => [r.x, r.y, r.w, r.h].every((v) => Number.isFinite(Number(v))) && r.w > 0 && r.h > 0);
+    const identity = { plan, point: (p) => p, moved: false, sideBySide: false, gain: 1 };
+    if (rooms.length < 2) return identity;
+    const ov = (a0, a1, b0, b1) => Math.min(a1, b1) - Math.max(a0, b0) > tol;
+    // Cuántas habitaciones hay en cadena a la izquierda / arriba de cada una (para meter pasillos)
+    const depth = (set, axis) => {
+      const memo = new Map();
+      const d = (r) => {
+        if (memo.has(r)) return memo.get(r);
+        memo.set(r, 0);
+        let best = 0;
+        for (const q of set) {
+          if (q === r) continue;
+          const before = axis === "x" ? q.x + q.w <= r.x + tol && ov(q.y, q.y + q.h, r.y, r.y + r.h) : q.y + q.h <= r.y + tol && ov(q.x, q.x + q.w, r.x, r.x + r.w);
+          if (before) best = Math.max(best, d(q) + 1);
+        }
+        memo.set(r, best);
+        return best;
+      };
+      return new Map(set.map((r) => [r, d(r)]));
+    };
+    const spread = (set) => {
+      const dx = depth(set, "x"), dy = depth(set, "y");
+      return new Map(set.map((r) => [r, { dx: dx.get(r) * gap, dy: dy.get(r) * gap }]));
+    };
+    const bbox = (list, off) => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const r of list) { const t = off.get(r); x0 = Math.min(x0, r.x + t.dx); y0 = Math.min(y0, r.y + t.dy); x1 = Math.max(x1, r.x + r.w + t.dx); y1 = Math.max(y1, r.y + r.h + t.dy); }
+      return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0 };
+    };
+    const score = (b) => Math.min(aspect / b.w, 1 / b.h); // tamaño relativo en un escenario de ese ancho/alto
+    // A) Forma real, con pasillos
+    const offA = spread(rooms), bA = bbox(rooms, offA);
+    // B) Filas (habitaciones que comparten alto) una al lado de la otra, alineadas arriba
+    const bands = [];
+    for (const r of rooms.slice().sort((a, b) => a.y - b.y || a.x - b.x)) {
+      const band = bands.find((bd) => bd.some((q) => ov(q.y, q.y + q.h, r.y, r.y + r.h)));
+      if (band) band.push(r); else bands.push([r]);
+    }
+    // Unir filas que quedaron encadenadas (una habitación alta puede tocar dos filas)
+    for (let i = 0; i < bands.length; i++) for (let j = i + 1; j < bands.length; j++) {
+      if (bands[i].some((a) => bands[j].some((b) => ov(a.y, a.y + a.h, b.y, b.y + b.h)))) { bands[i].push(...bands[j]); bands.splice(j, 1); j = i; }
+    }
+    let offB = null, bB = null;
+    if (bands.length > 1 && Number.isFinite(aspect) && aspect > 0) {
+      offB = new Map();
+      const top = Math.min(...rooms.map((r) => r.y));
+      let cursor = Math.min(...rooms.map((r) => r.x));
+      for (const band of bands) {
+        const inner = spread(band), b = bbox(band, inner);
+        for (const r of band) { const t = inner.get(r); offB.set(r, { dx: t.dx + cursor - b.x0, dy: t.dy + top - b.y0 }); }
+        cursor += b.w + gap * 1.5;
+      }
+      bB = bbox(rooms, offB);
+    }
+    const useB = offB && score(bB) > score(bA) * (o.minGain || 1.12);
+    const off = useB ? offB : offA, bx = useB ? bB : bA;
+    const gain = useB ? score(bB) / score(bA) : 1;
+    const r2 = (v) => Math.round(v * 100) / 100;
+    const shown = (plan.rooms || []).map((r) => { const t = off.get(r); return t ? { ...r, x: r2(r.x + t.dx), y: r2(r.y + t.dy) } : r; });
+    // Un punto se mueve con la habitación que lo contiene (o la más cercana)
+    const point = (p) => {
+      if (!p) return p;
+      let best = null, bd = Infinity;
+      for (const r of rooms) {
+        const dx = Math.max(r.x - p.x, 0, p.x - (r.x + r.w)), dy = Math.max(r.y - p.y, 0, p.y - (r.y + r.h)), d = Math.hypot(dx, dy);
+        if (d < bd - 1e-9) { bd = d; best = r; }
+      }
+      const t = best ? off.get(best) : { dx: 0, dy: 0 };
+      return { ...p, x: Math.round((p.x + t.dx) * 100) / 100, y: Math.round((p.y + t.dy) * 100) / 100 };
+    };
+    return { plan: { ...plan, rooms: shown, width: Math.max(plan.width || 0, bx.x1), height: Math.max(plan.height || 0, bx.y1) }, point, moved: true, sideBySide: !!useB, gain };
+  }
+
   // Resumen al lado del plano: solo si el plano (alto, o en forma de L) deja una franja lateral
   // libre de al menos minW sin achicar el dibujo. stage = { w, h } en px; vb = viewBox.
   // Devuelve { show, width, drawnW } (px). El dibujo conserva su tamaño: escala = alto / vb.h.
@@ -268,5 +350,5 @@
     return d;
   }
 
-  return { LAMP, PAD, NAME, STATE, VIS, BREATH, EDGE, viewBox, viewBoxAttr, textWidth, textBox, splitName, plainName, roomChrome, autoLayout, labelLayout, labelPlan, roomArea, roomObstacles, sidePanel, minDistance };
+  return { LAMP, PAD, NAME, STATE, VIS, BREATH, EDGE, viewBox, viewBoxAttr, textWidth, textBox, splitName, plainName, roomChrome, autoLayout, labelLayout, labelPlan, roomArea, roomObstacles, sidePanel, arrange, ROOM_GAP, minDistance };
 });

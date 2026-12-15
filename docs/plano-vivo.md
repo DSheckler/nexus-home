@@ -95,6 +95,11 @@ Luces, Sensor, invitados) en una fila compacta abajo. El plano ocupa todo el res
   respaldo usa la misma regla.
 - **Peso visual**: punto 1,9, halo 3,1 y anillo rojo 2,7 (antes 2,2 · 3,7 · 3,2); la zona de toque
   invisible sigue en 5,5.
+- **Distribución para mirar** (`arrange`, 1.41.4): las habitaciones se dibujan separadas por un pasillo
+  (2,4) y, si la pantalla es ancha y el plano alto o en L, sus filas se ponen una al lado de la otra
+  para que todo se vea más grande (~22 % en la tablet). Cada habitación conserva tamaño y forma y sus
+  luces se mueven con ella. Es solo presentación: al ubicar luces se ve el plano real y nada de lo
+  guardado (habitaciones, `plan.marks`) cambia. El Plano de respaldo usa la misma distribución.
 - **Resumen lateral** (`sidePanel`): si el plano es alto o en L y deja una franja libre de al menos
   ~21 rem, a la izquierda aparece un resumen: «X conectados · Y sin conexión», los aparatos sin
   conexión por habitación y una leyenda. El dibujo conserva su tamaño. Tocar un aparato abre el mismo

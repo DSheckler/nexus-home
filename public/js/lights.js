@@ -738,7 +738,7 @@
     // Resumen al lado del plano, en la franja que deja libre un plano alto o en L (sin achicarlo):
     // cuántos responden, cuáles no y una leyenda. Tocar un aparato sin conexión abre el mismo aviso
     // con «Reintentar» que tocarlo en el plano: no manda órdenes ni se salta candados.
-    function sideSummary(st, vb, pos) {
+    function sideSummary(st, vb, pos, dp) {
       const G = window.NexusPlanGeom;
       const side = h("aside", { class: "plan-side", "aria-label": "Resumen de aparatos" });
       const fill = () => {
@@ -748,7 +748,7 @@
         const rows = [h("p", { class: "side-count" + (off.length ? " bad" : "") }, off.length ? `${ok} conectados · ${off.length} sin conexión` : "Todo conectado")];
         if (off.length) {
           const byRoom = new Map();
-          for (const b of off) { const r = roomAt(plan, pos.get(b.id).x, pos.get(b.id).y); const k2 = r ? r.name : "Sin habitación"; if (!byRoom.has(k2)) byRoom.set(k2, []); byRoom.get(k2).push(b); }
+          for (const b of off) { const r = roomAt(dp, pos.get(b.id).x, pos.get(b.id).y); const k2 = r ? r.name : "Sin habitación"; if (!byRoom.has(k2)) byRoom.set(k2, []); byRoom.get(k2).push(b); }
           const ul = h("ul", { class: "side-off" });
           for (const [room, list] of [...byRoom.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
             const li = h("li", {}, h("span", { class: "side-room" }, room));
@@ -773,15 +773,30 @@
       requestAnimationFrame(place);
     }
 
+    // Ancho/alto del escenario del plano (para decidir la distribución); antes de verlo, el de la
+    // hoja Casa en la tablet
+    let shownAspect = 0;
+    function stageAspect() {
+      const el = stage && stage.isConnected ? stage : null;
+      const r = el && el.getBoundingClientRect();
+      return r && r.width > 50 && r.height > 50 ? r.width / r.height : 1.93;
+    }
+
     function draw() {
       const G = window.NexusPlanGeom;
-      const { pos, tray } = layout(plan);
-      const vb = G.viewBox(plan, [...pos.values()]);
+      const { pos: realPos, tray } = layout(plan);
+      // Para mirar: habitaciones separadas por un pasillo y, si conviene, filas lado a lado (más
+      // grandes). Al ubicar luces se ve el plano real para arrastrar con exactitud. Nada se guarda.
+      shownAspect = stageAspect();
+      const arr = edit ? null : G.arrange(plan, shownAspect);
+      const dp = arr ? arr.plan : plan;
+      const pos = arr ? new Map([...realPos].map(([id, p]) => [id, arr.point(p)])) : realPos;
+      const vb = G.viewBox(dp, [...pos.values()]);
       const svg = sv("svg", { viewBox: G.viewBoxAttr(vb), preserveAspectRatio: "xMidYMid meet", class: "plan" + (edit ? " editing" : ""), role: "group", "aria-label": "Plano de la casa con las luces" });
       // Al ubicar luces el dedo arrastra la luz, no desplaza la hoja (si no, Android cancela el arrastre)
       svg.addEventListener("touchstart", (e) => { if (edit && e.target.closest && e.target.closest(".lamp")) e.preventDefault(); }, { passive: false });
       svg.addEventListener("touchmove", (e) => { if (edit) e.preventDefault(); }, { passive: false });
-      for (const r of plan.rooms || []) {
+      for (const r of dp.rooms || []) {
         const col = zoneColor(r.name), k = groupKey(r.name), shut = isLocked(k), chrome = G.roomChrome(r);
         const rg = sv("g", { class: "room-g " + (shut ? "locked" : "open"), style: "--zc:" + col });
         rg.append(sv("rect", { x: r.x, y: r.y, width: r.w, height: r.h, rx: 0.8, class: "room", style: `fill:${col}${shut ? "1a" : "33"};stroke:${col}` }),
@@ -807,11 +822,11 @@
       bulbs.forEach((b, i) => {
         const p = pos.get(b.id);
         if (!p) return;
-        const room = roomAt(plan, p.x, p.y), v = DS.view(b);
+        const room = roomAt(dp, p.x, p.y), v = DS.view(b);
         const state = !edit && (v.connectivity === "offline" || v.connectivity === "checking") ? v.text : "";
         items.push({ b, i, p, room, id: b.id, x: p.x, y: p.y, text: shortLabel(b, i, room), state, area: G.roomArea(room) });
       });
-      const where = G.labelLayout(items, { obstacles: edit ? [] : G.roomObstacles(plan.rooms), bounds: vb });
+      const where = G.labelLayout(items, { obstacles: edit ? [] : G.roomObstacles(dp.rooms), bounds: vb });
       for (const it of items) {
         const { b, i, p, room } = it;
         const v = DS.view(b);
@@ -854,7 +869,16 @@
         return btn;
       })() : null;
       stage = h("div", { class: "plan-stage" }, svg);
-      if (!edit) sideSummary(stage, vb, pos);
+      if (!edit) sideSummary(stage, vb, pos, dp);
+      // Si el escenario cambia de forma (girar la pantalla, otra hoja), se vuelve a distribuir
+      if (!edit && window.ResizeObserver) {
+        const ro = new ResizeObserver(() => {
+          if (!stage || !stage.isConnected) { ro.disconnect(); return; }
+          const a = stageAspect();
+          if (Math.abs(a - shownAspect) / shownAspect > 0.08 && G.arrange(plan, a).sideBySide !== arr.sideBySide) { ro.disconnect(); draw(); }
+        });
+        ro.observe(stage);
+      }
       trayBox = trayStrip(tray, svg);
       const tools = [hint, plugLock || "", editBtn];
       if (toolbar) { toolbar.replaceChildren(...tools); wrap.replaceChildren(note, stage, trayBox || ""); }
