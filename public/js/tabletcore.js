@@ -115,7 +115,7 @@
     { id: "casa", label: "Casa", icon: "home", items: ["plano", "habitaciones", "tele", "plantas", "presencia"] },
     { id: "familia", label: "Familia", icon: "note", items: ["compras", "notas", "menu", "tareas", "recados", "familia-lejos"] },
     { id: "energia", label: "Energía", icon: "bolt", items: ["luz", "consumo", "equipos", "programar", "nombrar", "luces"] },
-    { id: "mas", label: "Más", icon: "menu", items: ["musica-tablet", "apps-tv", "invitado", "vacaciones", "sensor", "admin"] },
+    { id: "mas", label: "Más", icon: "more", items: ["musica-tablet", "apps-tv", "invitado", "vacaciones", "sensor", "admin"] },
   ];
 
   // ---------- hojas pesadas diferidas ----------

@@ -85,7 +85,7 @@ button, .pill, .action, .icon-btn, .btn, .chip, .ag-filter, .ag-chip, .wx-chip,
 }
 
 /* ---------- hojas / modal ---------- */
-.sheet { border-radius: var(--nx-r-lg); box-shadow: var(--nx-shadow-3); animation: nx-sheet var(--nx-motion-sheet) var(--ease) both; }
+.sheet { border-radius: var(--nx-r-lg); animation: nx-sheet var(--nx-motion-sheet) var(--ease) both; }
 @keyframes nx-sheet { from { opacity: 0; transform: translateY(1.2rem); } to { opacity: 1; transform: none; } }
 .sheet-head h2 { font-size: 3rem; font-weight: 600; letter-spacing: -.01em; }
 .sheet-sub { color: var(--muted); }
@@ -94,8 +94,6 @@ button, .pill, .action, .icon-btn, .btn, .chip, .ag-filter, .ag-chip, .wx-chip,
 .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--nx-s3); width: 100%; }
 .tiles .card { min-width: 0; max-width: none; border-radius: var(--nx-r-lg); padding: var(--nx-s4); }
 .card.more-tiles .card-v { font-size: 2.4rem; }
-/* Detalle solar secundario fuera de la principal: sin temperaturas por hora ni ticks */
-.sun-temps, .sun-ticks { display: none; }
 .timeline { padding-top: var(--nx-s2); }
 
 /* ---------- pantallas diarias: listas agrupadas ---------- */
@@ -137,6 +135,26 @@ button, .pill, .action, .icon-btn, .btn, .chip, .ag-filter, .ag-chip, .wx-chip,
 body.night .actions .action, body.night .pill, body.night .card { box-shadow: none; }
 body.night .nx-group, body.night .note-list { background: transparent; }
 body.night .clock { color: #f4f6fb; }
+
+/* ---------- 1.42.1: arreglos vistos en la tablet ---------- */
+/* Cajas grises en hojas largas: en el WebView de la tablet, sombra + esquinas redondeadas
+   en una hoja que se desplaza aclaraba los fondos translúcidos. La hoja va sin sombra. */
+.sheet, body[data-sky="night"] .sheet { box-shadow: none; }
+/* Alarmas: las apagadas llevan la clase «off», que centraba la fila; todas a lo ancho */
+.sheet-wrap .al-row { align-self: stretch; }
+/* Interruptor con su tamaño real (el mínimo táctil de 48 px lo estiraba); el toque sigue siendo grande */
+.switch { min-height: 0; min-width: 0; height: 3.6rem; padding: 0; }
+.switch::before { content: ""; position: absolute; inset: -.6rem -.4rem; }
+/* Píldoras de arriba: ajustadas al texto, con el área de toque ampliada por fuera */
+.pills.top .pill { position: relative; min-height: 0; }
+.pills.top .pill.has-t:not(:first-child) { min-width: 0; }
+.pills.top .pill::after { content: ""; position: absolute; inset: -.8rem 0; }
+/* Energía · Luz: la lista de equipos se ve entera y la nota queda debajo, no encima */
+.note-list.pw-break { max-height: none; overflow: visible; }
+.pw-break + .pw-note { margin-top: 1.4rem; }
+/* Luces y enchufes: las cinco acciones en una sola fila, juntas */
+.sheet-head .sheet-tools.lights-foot { flex-wrap: nowrap; justify-content: flex-start; }
+.lights-foot .btn { flex: 1 1 auto; padding-left: 1.6rem; padding-right: 1.6rem; white-space: nowrap; }
 
 /* ---------- movimiento reducido ---------- */
 @media (prefers-reduced-motion: reduce) {

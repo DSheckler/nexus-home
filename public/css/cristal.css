@@ -274,7 +274,7 @@ body[data-sky="night"] .sheet-wrap .btn.back { background: rgba(255, 255, 255, .
 .sheet-wrap .shop-row.done .check { background: #34c38f; border-color: #34c38f; }
 .sheet-wrap .wx-chip, .sheet-wrap .pw-big, .sheet-wrap .pw-cmp { background: var(--panel); border-color: var(--line); }
 .sheet-wrap .wx-chip[aria-pressed="true"], .sheet-wrap .ag-chip[aria-pressed="true"] { background: rgba(232, 145, 47, .14); border-color: rgba(232, 145, 47, .6); }
-.sheet-wrap .ag-filter[aria-pressed="true"] { background: var(--panel); }
+.sheet-wrap .ag-filter[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
 .sheet-wrap .wx-rain { background: var(--panel); }
 .sheet-wrap .wx-col-p.wet { color: var(--acc); }
 .sheet-wrap .pw-cmp.good { color: var(--ok); }
