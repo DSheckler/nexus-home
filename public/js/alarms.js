@@ -314,7 +314,7 @@
   function tabs(active) {
     const { h } = N;
     const tab = (id, label, fn) => h("button", { class: "al-tab", type: "button", "aria-pressed": String(active === id), onclick: fn }, label);
-    return h("div", { class: "al-tabs" }, tab("alarms", "Alarmas", showList), tab("timer", "Temporizador", showTimer));
+    return h("div", { class: "al-tabs nx-seg", role: "group", "aria-label": "Alarmas o temporizador" }, tab("alarms", "Alarmas", showList), tab("timer", "Temporizador", showTimer));
   }
 
   function showList() {
@@ -338,7 +338,7 @@
         h("button", { class: "btn ghost", type: "button", onclick: closeSheet }, "Cerrar")
       ),
       h("p", { class: "sheet-sub" }, n ? `La próxima suena ${n.dayText} a las ${n.alarm.time}.` : "No hay ninguna alarma activa."),
-      rows.length ? h("ul", { class: "al-list" }, ...rows) : h("p", { class: "empty" }, "Todavía no hay alarmas. Crea la primera."),
+      rows.length ? h("ul", { class: "al-list nx-group" }, ...rows) : h("p", { class: "empty" }, "Todavía no hay alarmas. Crea la primera."),
       h("div", { class: "sheet-foot" },
         h("button", { class: "btn ghost", type: "button", onclick: () => { closeSheet(); test(); } }, "Probar sonido"),
         h("button", { class: "btn primary", type: "button", onclick: () => showEditor(null) }, "Nueva alarma")

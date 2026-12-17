@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#e9eef6" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0b1428" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -10,216 +10,8 @@
   <meta name="apple-mobile-web-app-title" content="NEXUS">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="css/rooms.css">
   <title>NEXUS Casa</title>
-  <style>
-    :root {
-      --bg: #f4f4f2; --panel: #ffffff; --line: #e3e3df; --text: #17181b; --muted: #6c7076;
-      --sun: #c98a2b; --sun-ink: #1a1408; --danger: #c4483c;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root { --bg: #15171a; --panel: #1d2024; --line: #2a2e33; --text: #eceae6; --muted: #8b9097; --sun: #e8b86a; --danger: #e07a6e; }
-    }
-    * { box-sizing: border-box; }
-    html, body { margin: 0; background: var(--bg); color: var(--text); }
-    /* Como una app: sin zoom con doble toque ni pellizco y sin resaltar al tocar */
-    html { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-    button, a, label, input, select { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-    body {
-      font: 17px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      padding: env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 24px);
-      -webkit-tap-highlight-color: transparent;
-    }
-    header { display: flex; align-items: baseline; justify-content: space-between; padding: 18px 0 10px; }
-    h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -.01em; }
-    .who { font-size: 15px; color: var(--muted); background: none; border: 0; padding: 4px 0; }
-    .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px 6px; background: var(--line); padding: 4px; border-radius: 12px; margin: 6px 0 18px; }
-    .tabs button { border: 0; border-radius: 9px; padding: 9px 8px; font-size: 14px !important; font: inherit; font-weight: 500; background: transparent; color: var(--text); }
-    .tabs button[aria-selected="true"] { background: var(--panel); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
-    .panel { background: var(--panel); border-radius: 16px; overflow: hidden; }
-    ul { list-style: none; margin: 0; padding: 0; }
-    li { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-top: 1px solid var(--line); }
-    li:first-child { border-top: 0; }
-    .check { width: 26px; height: 26px; flex: none; border: 2px solid var(--muted); border-radius: 8px; background: none; padding: 0; }
-    li.done .check { background: var(--sun); border-color: var(--sun); }
-    li.done .txt { color: var(--muted); text-decoration: line-through; }
-    .txt { flex: 1; min-width: 0; word-wrap: break-word; }
-    .meta { display: block; font-size: 13px; color: var(--muted); }
-    .del { border: 0; background: none; color: var(--muted); font-size: 22px; line-height: 1; padding: 4px 6px; }
-    .empty { padding: 22px 16px; color: var(--muted); text-align: center; }
-    form { display: flex; gap: 8px; margin-top: 14px; }
-    input, select {
-      font: inherit; color: var(--text); background: var(--panel);
-      border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0;
-    }
-    input { flex: 1; }
-    input:focus, select:focus { outline: 2px solid var(--sun); outline-offset: 1px; }
-    .btn { font: inherit; font-weight: 600; border: 0; border-radius: 12px; padding: 12px 18px; background: var(--sun); color: var(--sun-ink); }
-    .link { display: block; margin: 14px auto 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 15px; }
-    .note-form { flex-direction: column; }
-    .note-form .row { display: flex; gap: 8px; }
-    .msg { padding: 40px 16px; text-align: center; color: var(--muted); }
-    .hidden { display: none !important; }
-    .status { text-align: center; font-size: 13px; color: var(--muted); margin-top: 16px; min-height: 18px; }
-    .rec { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; margin-top: 10px;
-      font: inherit; font-weight: 600; border: 2px solid var(--sun); border-radius: 12px; padding: 12px 18px; background: none; color: var(--text); }
-    .rec .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--danger); }
-    .rec.on { background: var(--danger); border-color: var(--danger); color: #fff; }
-    .rec.on .dot { background: #fff; animation: blink 1s steps(2) infinite; }
-    .rec:disabled { opacity: .5; }
-    @keyframes blink { 50% { opacity: .2; } }
-    .play { flex: none; width: 38px; height: 38px; border-radius: 50%; border: 0; background: var(--sun); color: var(--sun-ink); font-size: 15px; padding: 0; }
-    .pw-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
-    .pw-card { background: var(--panel); border-radius: 14px; padding: 14px; }
-    .pw-v { font-size: 26px; font-weight: 600; }
-    .pw-l { font-size: 13px; color: var(--muted); margin-top: 2px; }
-    .pw-note { font-size: 13px; color: var(--muted); margin: 6px 2px 16px; }
-    .pw-h { font-size: 15px; font-weight: 600; margin: 18px 2px 8px; }
-    .menu-li { display: block; padding: 10px 14px; }
-    .menu-li .d { font-size: 13px; font-weight: 600; color: var(--muted); text-transform: capitalize; margin-bottom: 4px; }
-    .menu-li.today .d { color: var(--sun-ink); }
-    .menu-li input { width: 100%; margin-top: 4px; box-sizing: border-box; }
-    .h-sec { background: var(--panel); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
-    .h-sec h2 { font-size: 16px; margin: 0 0 8px; }
-    .h-sec .meta2 { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
-    .h-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
-    .h-row:first-of-type { border-top: 0; }
-    .h-row .grow { flex: 1; min-width: 0; }
-    .h-row .sub { display: block; font-size: 13px; color: var(--muted); }
-    .h-sec input, .h-sec select { box-sizing: border-box; }
-    .sch { display: grid; grid-template-columns: 74px 1fr 1fr; gap: 6px; align-items: center; margin-bottom: 6px; }
-    .sch .bring { grid-column: 1 / -1; }
-    .sch b { font-size: 14px; }
-    .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-bottom: 8px; }
-    .two > * { min-width: 0; } .two input, .two select { width: 100%; min-width: 0; }
-    .two label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
-    /* iPhone: las fechas y horas sin estilo salen vacías y con ancho fijo */
-    input[type="date"], input[type="time"] { -webkit-appearance: none; appearance: none; display: block; width: 100%; min-width: 0; min-height: 46px; text-align: left; }
-    input[type="date"]::-webkit-date-and-time-value, input[type="time"]::-webkit-date-and-time-value { text-align: left; }
-    input, select, .btn, .ghost-btn { font-size: 16px; }
-    .btn, .ghost-btn { min-height: 46px; }
-    .h-sec { padding: 16px; border-radius: 16px; }
-    .h-sec h2 { font-size: 17px; font-weight: 600; margin: 0 0 4px; }
-    .h-sec .meta2 { margin: 0 0 12px; }
-    .h-sec .link { margin: 6px auto; text-align: center; width: 100%; }
-    .sch { grid-template-columns: 84px minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-bottom: 10px; }
-    .sch b { font-size: 15px; font-weight: 600; }
-    .sch input { padding: 10px 12px; }
-    .sw { flex: none; width: 52px; height: 30px; border-radius: 99px; border: 0; background: var(--line); position: relative; }
-    .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: left .15s; }
-    .sw[aria-checked="true"] { background: var(--sun); }
-    .sw[aria-checked="true"]::after { left: 25px; }
-    .small-btn { flex: none; border: 0; border-radius: 10px; padding: 8px 12px; font: inherit; font-weight: 600; background: var(--sun); color: var(--sun-ink); }
-    .ghost-btn { flex: none; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font: inherit; background: none; color: var(--text); }
-    .chore-done { flex: none; border: 0; border-radius: 10px; padding: 8px 12px; font: inherit; font-weight: 600; background: var(--sun); color: var(--sun-ink); }
-    li.due .txt { color: var(--sun-ink); font-weight: 600; }
-    label.link { text-align: center; cursor: pointer; }
-    .sug-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 10px; font-size: 14px; color: var(--muted); }
-    .sug-row button { border: 1px dashed var(--line); background: var(--panel); color: var(--text); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 14px; }
-    .file-btn { display: block; text-align: center; margin: 8px 0; cursor: pointer; }
-    .check-line { display: flex; gap: 8px; align-items: center; font-size: 14px; color: var(--muted); margin: 4px 0 8px; }
-    #rcList li, #hPresence p { font-size: 14px; }
-    details.meta2 { margin-top: 10px; font-size: 13px; }
-    details.meta2 code { word-break: break-all; font-size: 12px; }
-    .tv-search { display: flex; gap: 8px; margin: 0 0 6px; }
-    .ap-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
-    .ap-row input, .ap-row select { width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); padding: 0 8px; }
-    .ap-row .ap-name { grid-column: 1 / -1; }
-    #pwApplEdit { width: 100%; margin: 6px 0 12px; }
-    .lt-sform { margin-bottom: 8px; }
-    .lt-sform select, .lt-sform input { width: 100%; min-height: 46px; box-sizing: border-box; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: 0 10px; }
-    #scAdd { width: 100%; margin-bottom: 10px; }
-    #scList li { display: flex; align-items: center; gap: 8px; }
-    #scList li .txt { flex: 1; min-width: 0; }
-    #scList li.paused { opacity: .55; }
-    .tv-search input { flex: 1; min-width: 0; font-size: 17px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
-    .remote { display: flex; flex-direction: column; align-items: center; gap: 16px; margin: 14px 0 6px; }
-    .dpad { position: relative; width: 230px; height: 230px; border-radius: 50%; background: var(--panel); border: 1px solid var(--line); box-shadow: inset 0 2px 10px rgba(0,0,0,.08); }
-    .dk { position: absolute; border: 0; background: transparent; color: var(--text); font-size: 26px; line-height: 1; width: 76px; height: 76px; border-radius: 50%; -webkit-tap-highlight-color: transparent; }
-    .dk:active { background: rgba(127,127,127,.18); }
-    .dk.up { top: 2px; left: 77px; } .dk.down { bottom: 2px; left: 77px; } .dk.left { left: 2px; top: 77px; } .dk.right { right: 2px; top: 77px; }
-    .dk.left, .dk.right { font-size: 40px; }
-    .dk.ok { left: 65px; top: 65px; width: 100px; height: 100px; background: var(--text); color: var(--bg); font-weight: 700; font-size: 20px; }
-    .rk-row { display: flex; gap: 12px; width: 100%; justify-content: center; }
-    .rk { flex: 1; max-width: 120px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 6px; border-radius: 18px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; font-size: 13px; }
-    .rk b { font-size: 22px; font-weight: 400; }
-    .rk.big { max-width: 150px; background: var(--text); color: var(--bg); border-color: var(--text); }
-    .vol { display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; background: var(--panel); }
-    .vol button { border: 0; background: transparent; color: var(--text); font: inherit; min-width: 70px; height: 52px; font-size: 26px; }
-    .vol .mute { font-size: 14px; min-width: 96px; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
-    .apps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; width: 100%; }
-    .app { height: 54px; border-radius: 14px; border: 0; color: #fff; font: inherit; font-size: 13px; font-weight: 600; }
-    .app.yt { background: #c4302b; } .app.nf { background: #b20710; } .app.dp { background: #113ccf; } .app.ym { background: #3a3a3a; }
-    .off { border: 0; background: transparent; color: var(--danger, #c8493c); font: inherit; font-size: 15px; padding: 8px 16px; }
-    .tv-state { text-align: center; }
-    .tv-yt { display: flex; gap: 8px; align-items: center; justify-content: flex-start; font-size: 14px; color: var(--muted); margin: 0 0 4px 4px; }
-    .tv-yt input { width: 18px; height: 18px; margin: 0; }
-    .guest-note { text-align: center; font-size: 13px; color: var(--muted); margin: 0 0 12px; }
-    .hint { font-size: 13px; color: var(--muted); text-align: center; margin: 6px 0 0; }
-    /* ===== Estilo Cristal (igual que la tablet): cielo de fondo y tarjetas de vidrio ===== */
-    :root {
-      --bg: #e9eef6; --panel: rgba(255, 255, 255, .72); --line: rgba(23, 34, 52, .1); --text: #172234; --muted: #56647a;
-      --sun: #172234; --sun-ink: #ffffff; --danger: #c8493c; --acc: #3f6df0; --ok: #34c38f; --warm: #e8912f;
-      --edge: rgba(255, 255, 255, .9); --s1: #ffe0c2; --s2: #cfe0f7; --s3: #f3dcff;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root { --bg: #0b1428; --panel: rgba(28, 38, 70, .62); --line: rgba(255, 255, 255, .1); --text: #eaf0fa; --muted: #a3afc6;
-        --sun: #eaf0fa; --sun-ink: #101830; --danger: #f0a49a; --acc: #8fb0ff; --warm: #ffb45e;
-        --edge: rgba(255, 255, 255, .14); --s1: #2d2a66; --s2: #12355e; --s3: #241d4d; }
-    }
-    html { background: var(--bg); }
-    body {
-      background: var(--bg);
-      background-image: radial-gradient(420px 360px at 90% -4%, var(--s1) 0%, transparent 72%),
-        radial-gradient(480px 420px at 0% 100%, var(--s2) 0%, transparent 72%),
-        radial-gradient(400px 340px at 50% 45%, var(--s3) 0%, transparent 70%);
-      background-attachment: fixed;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    }
-    h1 { display: flex; align-items: center; gap: 10px; font-weight: 300; font-size: 30px; }
-    h1::before { content: ""; width: 26px; height: 26px; border-radius: 50%; background: conic-gradient(#ff9a7a, #c79bff, #6fb8ff, #7ff0c9, #ffd36e, #ff9a7a); box-shadow: 0 0 14px rgba(160, 140, 255, .5); }
-    .panel, .pw-card, .h-sec {
-      background: var(--panel); border: 1px solid var(--edge); border-radius: 22px;
-      -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3);
-      box-shadow: 0 10px 30px rgba(40, 60, 100, .1);
-    }
-    .tabs { background: rgba(255, 255, 255, .4); border: 1px solid var(--edge); border-radius: 16px; -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
-    @media (prefers-color-scheme: dark) { .tabs { background: rgba(255, 255, 255, .06); } }
-    .tabs button { border-radius: 12px; }
-    .tabs button[aria-selected="true"] { background: var(--sun); color: var(--sun-ink); box-shadow: none; }
-    input, select { background: rgba(255, 255, 255, .8); border-color: var(--line); border-radius: 14px; }
-    @media (prefers-color-scheme: dark) { input, select { background: rgba(0, 0, 0, .25); } }
-    input:focus, select:focus { outline-color: var(--acc); }
-    .btn, .small-btn, .chore-done { border-radius: 999px; }
-    .ghost-btn { border-radius: 999px; background: rgba(255, 255, 255, .5); border-color: var(--edge); }
-    @media (prefers-color-scheme: dark) { .ghost-btn { background: rgba(255, 255, 255, .06); } }
-    li.done .check { background: var(--ok); border-color: var(--ok); }
-    .sw[aria-checked="true"] { background: var(--ok); }
-    li.due .txt { color: var(--warm); }
-    .menu-li.today .d { color: var(--acc); }
-    .rec { border-radius: 999px; border-color: var(--line); background: var(--panel); }
-    .pw-v { font-weight: 300; font-size: 30px; }
-    /* Avisos de SMHI */
-    #warns:empty { display: none; }
-    #warns { display: grid; gap: 10px; margin: 0 0 14px; }
-    .warn { --wc: #d9a514; border: 1px solid var(--wc); border-left-width: 6px; border-radius: 18px; padding: 12px 14px; background: var(--panel);
-      -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
-    .warn.orange { --wc: #e5731f; } .warn.red { --wc: #d93a2e; }
-    .warn summary { list-style: none; cursor: pointer; font-weight: 600; display: block; }
-    .warn summary::-webkit-details-marker { display: none; }
-    .warn summary::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; background: var(--wc); transform: translateY(-1px); }
-    .warn summary::after { content: "Toca para ver qué hacer"; display: block; font-weight: 400; font-size: 13px; color: var(--acc); margin-top: 4px; }
-    .warn[open] summary::after { content: none; }
-    .warn .w-when { display: block; font-weight: 400; font-size: 14px; color: var(--muted); }
-    .warn p { margin: 10px 0 0; line-height: 1.4; }
-    .warn ul { margin: 8px 0 0; padding-left: 20px; list-style: disc; } .warn ul li { display: list-item; margin: 4px 0; padding: 0; border: 0; background: none; line-height: 1.35; font-size: 15px; }
-    .warn .w-src { font-size: 13px; color: var(--muted); }
-    /* Habitaciones (rooms.css) en pantalla chica */
-    .rv.phone { font-size: 15px; }
-    .rv.phone .rv-cards { grid-template-columns: minmax(0, 1fr); }
-    .rv.phone .rv-val { min-width: 4.2em; }
-    .rv.phone .rv-tiles { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
-  </style>
+  <link rel="stylesheet" href="css/movil.css">
 </head>
 <body>
   <header>
@@ -238,15 +30,31 @@
 
   <main id="app" class="hidden">
     <div id="warns"></div>
-    <div class="tabs" role="tablist">
+    <div class="freq" id="frecuentes" aria-label="Frecuentes">
+      <span class="freq-t">Frecuentes</span>
+      <button type="button" data-go="lights">Luces</button>
+      <button type="button" data-go="tv">Tele</button>
+      <button type="button" data-go="chores">Tareas</button>
+      <button type="button" data-go="menu">Menú</button>
+    </div>
+    <div class="subnav" id="subInicio" role="tablist" aria-label="Inicio">
       <button type="button" role="tab" id="tabShop" aria-selected="true">Compras</button>
       <button type="button" role="tab" id="tabNotes" aria-selected="false">Notas</button>
+    </div>
+    <div class="subnav hidden" id="subCasa" role="tablist" aria-label="Casa">
+      <button type="button" role="tab" id="tabLights" aria-selected="false">Luces</button>
+      <button type="button" role="tab" id="tabTv" aria-selected="false">Tele</button>
+      <button type="button" role="tab" id="tabHouse" aria-selected="false">Presencia y plantas</button>
+    </div>
+    <div class="subnav hidden" id="subFamilia" role="tablist" aria-label="Familia">
       <button type="button" role="tab" id="tabMenu" aria-selected="false">Menú</button>
       <button type="button" role="tab" id="tabChores" aria-selected="false">Tareas</button>
-      <button type="button" role="tab" id="tabPower" aria-selected="false">Luz</button>
-      <button type="button" role="tab" id="tabHouse" aria-selected="false">Casa</button>
-      <button type="button" role="tab" id="tabTv" aria-selected="false">Tele</button>
-      <button type="button" role="tab" id="tabLights" aria-selected="false">Luces</button>
+      <button type="button" role="tab" id="tabErrands" aria-selected="false">Recados</button>
+      <button type="button" role="tab" id="tabAbroad" aria-selected="false">Familia lejos</button>
+    </div>
+    <div class="subnav hidden" id="subMas" role="tablist" aria-label="Más">
+      <button type="button" role="tab" id="tabPower" aria-selected="false">Luz y energía</button>
+      <button type="button" role="tab" id="tabAdmin" aria-selected="false">Ajustes</button>
     </div>
 
     <section id="shop">
@@ -267,6 +75,8 @@
     </section>
 
     <section id="notes" class="hidden">
+      <h2 class="view-title" id="notesTitle">Notas</h2>
+      <p class="pw-note hidden" id="notesHint">Elige a quién va dirigido y escribe el recado: le llega como nota en el panel y, si marcas la casilla, cuando llegue a casa.</p>
       <div class="panel"><ul id="noteList"></ul></div>
       <form id="noteForm" class="note-form">
         <div class="row">
@@ -336,10 +146,9 @@
         <h2>Plantas</h2>
         <div id="hPlants"></div>
       </div>
-      <div class="h-sec" id="hDevSec">
-        <h2>Luces y enchufes</h2>
-        <div id="hDevices"></div>
-      </div>
+    </section>
+
+    <section id="abroad" class="hidden">
       <div class="h-sec">
         <h2>Familia lejos</h2>
         <p class="meta2">Su hora sale arriba en el panel.</p>
@@ -350,8 +159,11 @@
         </div>
         <button class="ghost-btn" id="abAdd" type="button" style="width:100%">Agregar</button>
       </div>
-      <div class="h-sec">
-        <h2>Vacaciones</h2>
+    </section>
+
+    <section id="admin" class="hidden">
+      <details class="h-sec admin-sec">
+        <summary>Vacaciones</summary>
         <p class="meta2" id="vacState">El panel se atenúa, las alarmas no suenan y no hay resúmenes mientras estén fuera.</p>
         <div class="two">
           <label>Ida<input id="vacFrom" type="date" style="width:100%"></label>
@@ -361,13 +173,18 @@
           <button class="btn" id="vacSave" type="button">Guardar</button>
           <button class="ghost-btn" id="vacOff" type="button">Quitar</button>
         </div>
-      </div>
-      <div class="h-sec">
-        <h2>Más</h2>
+      </details>
+      <details class="h-sec admin-sec">
+        <summary>Invitados y cumpleaños</summary>
         <button class="link" id="inviteBtn" type="button">Invitar a alguien (enlace de 24 h)</button>
         <label class="link" id="vcfLabel" for="vcfFile">Importar cumpleaños de Contactos (archivo .vcf)</label>
         <input id="vcfFile" type="file" accept=".vcf,text/vcard,text/x-vcard" class="hidden">
-      </div>
+      </details>
+      <details class="h-sec admin-sec">
+        <summary>Ajustes</summary>
+        <p class="meta2">Este celular está vinculado a la casa. Tu nombre firma las notas y los recados.</p>
+        <button class="ghost-btn" id="whoAdmin" type="button" style="width:100%">Cambiar quién soy</button>
+      </details>
     </section>
 
     <section id="tv" class="hidden">
@@ -408,6 +225,10 @@
 
     <section id="lights" class="hidden">
       <div id="ltRooms"></div>
+      <div class="h-sec hidden" id="hDevSec">
+        <h2>Otros aparatos de la casa</h2>
+        <div id="hDevices"></div>
+      </div>
       <p class="meta2" id="ltUse"></p>
       <p class="pw-h">Gráfico de consumo</p>
       <div id="ltChart" style="font-size:14px"></div>
@@ -454,828 +275,14 @@
       <div class="panel"><ul id="pwList"></ul></div>
     </section>
     <p class="status" id="status"></p>
+    <nav class="bottom-nav" id="bottomNav" aria-label="Principal">
+      <button type="button" id="navInicio" data-dest="inicio" aria-current="page">Inicio</button>
+      <button type="button" id="navCasa" data-dest="casa">Casa</button>
+      <button type="button" id="navFamilia" data-dest="familia">Familia</button>
+      <button type="button" id="navMas" data-dest="mas">Más</button>
+    </nav>
   </main>
 
-  <script src="js/usagechart.js"></script>
-  <script src="js/devstate.js"></script>
-  <script src="js/roomsview.js"></script>
-  <script>
-    (function () {
-      "use strict";
-      const $ = (id) => document.getElementById(id);
-      const store = {
-        get: (k) => { try { return localStorage.getItem("nexus.m." + k); } catch { return null; } },
-        set: (k, v) => { try { localStorage.setItem("nexus.m." + k, v); } catch { /* sin almacenamiento */ } },
-      };
-
-      // Vinculación: el enlace lleva la clave en el fragmento (#k=...), que nunca se envía al servidor.
-      // Se deja en la dirección a propósito: en iPhone, el icono de la pantalla de inicio guarda
-      // esa dirección y no comparte los datos de Safari, así que la necesita para vincularse solo.
-      const m = location.hash.match(/k=([a-f0-9]{32,128})/i);
-      if (m) store.set("key", m[1]);
-      const key = store.get("key");
-      if (!key) {
-        $("unpaired").classList.remove("hidden");
-        $("pairForm").addEventListener("submit", (e) => {
-          e.preventDefault();
-          const code = ($("pairCode").value.match(/[a-f0-9]{32,128}/i) || [])[0];
-          if (!code) { $("pairCode").value = ""; $("pairCode").placeholder = "Código no válido"; return; }
-          location.replace(location.pathname + "#k=" + code);
-          location.reload();
-        });
-        return;
-      }
-      if (!m) history.replaceState(null, "", location.pathname + "#k=" + key); // el icono siempre lleva su clave
-      $("app").classList.remove("hidden");
-
-      // Quién usa este celular (para firmar las notas)
-      let PEOPLE = [];
-      function renderWho() { $("who").textContent = store.get("who") ? "Soy " + store.get("who") : "¿Quién eres?"; }
-      $("who").addEventListener("click", () => {
-        const cur = PEOPLE.indexOf(store.get("who"));
-        store.set("who", PEOPLE[(cur + 1) % PEOPLE.length]);
-        renderWho();
-      });
-      renderWho();
-
-      async function api(path, opts = {}) {
-        const r = await fetch(path, {
-          method: opts.method || "GET",
-          headers: { Authorization: "Bearer " + key, ...(opts.body ? { "Content-Type": "application/json" } : {}) },
-          body: opts.body ? JSON.stringify(opts.body) : undefined,
-          cache: "no-store",
-        });
-        if (r.status === 401) { $("status").textContent = "Este enlace ya no es válido. Pide uno nuevo."; throw new Error("auth"); }
-        if (r.status === 403) throw new Error("auth"); // sin permiso para esto (p. ej. invitados): se ignora
-        const j = await r.json();
-        if (!j.ok) throw new Error(j.error || "error");
-        return j;
-      }
-
-      function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
-
-      // ---------- Compra ----------
-      function renderShop(items) {
-        const ul = $("shopList");
-        ul.replaceChildren();
-        if (!items.length) { ul.append(el("li", "empty", "La lista está vacía")); return; }
-        for (const it of items) {
-          const li = el("li", it.done ? "done" : "");
-          const chk = el("button", "check"); chk.type = "button"; chk.setAttribute("aria-label", (it.done ? "Desmarcar " : "Marcar ") + it.text);
-          chk.addEventListener("click", async () => renderShop((await api("/api/shopping/" + it.id, { method: "PATCH", body: { done: !it.done } })).items));
-          li.append(chk, el("span", "txt", it.text));
-          ul.append(li);
-        }
-      }
-      $("shopForm").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const t = $("shopInput").value.trim();
-        if (!t) return;
-        $("shopInput").value = "";
-        renderShop((await api("/api/shopping", { method: "POST", body: { text: t } })).items);
-      });
-      // Sugerencias: lo que compran seguido y ya toca
-      function renderSug(list) {
-        const box = $("shopSug");
-        box.replaceChildren();
-        box.classList.toggle("hidden", !list || !list.length);
-        if (!list || !list.length) return;
-        box.append(el("span", "", "¿Se acabó?"));
-        for (const x of list) {
-          const b = el("button", "", "+ " + x.text); b.type = "button";
-          b.addEventListener("click", async () => { const j = await api("/api/shopping", { method: "POST", body: { text: x.text } }); renderShop(j.items); b.remove(); if (box.children.length < 2) box.classList.add("hidden"); });
-          box.append(b);
-        }
-      }
-
-      // Fotos: se achican en el celular antes de enviarlas (más rápido y menos datos)
-      function shrink(file, max = 1600) {
-        return new Promise((resolve, reject) => {
-          const img = new Image();
-          img.onload = () => {
-            const k = Math.min(1, max / Math.max(img.width, img.height));
-            const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-            c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-            URL.revokeObjectURL(img.src);
-            c.toBlob((b) => (b ? resolve(b) : reject(new Error("foto"))), "image/jpeg", 0.85);
-          };
-          img.onerror = () => reject(new Error("No se pudo abrir la foto"));
-          img.src = URL.createObjectURL(file);
-        });
-      }
-      async function sendPhoto(path, file, extra = {}) {
-        const blob = await shrink(file);
-        const r = await fetch(path, { method: "POST", headers: { Authorization: "Bearer " + key, "Content-Type": "image/jpeg", ...extra }, body: blob });
-        const j = await r.json().catch(() => ({ ok: false, error: "Sin respuesta" }));
-        if (!j.ok) throw new Error(j.error || "error");
-        return j;
-      }
-
-      // ---------- Boletas del súper ----------
-      const krR = (v) => Math.round(v).toLocaleString("es-CL") + " kr";
-      function renderReceipts(r) {
-        const c = r.current, p = r.previous;
-        $("rcSum").textContent = c.count ? `En ${c.label}: ${krR(c.total)} con ${c.count} ${c.count === 1 ? "boleta" : "boletas"}` + (p.count ? ` · en ${p.label}: ${krR(p.total)}` : "") + "."
-          : "Saca una foto a la boleta y NEXUS suma el gasto del mes.";
-        const ul = $("rcList"); ul.replaceChildren();
-        for (const x of (r.recent || []).slice(0, 8)) {
-          const li = el("li");
-          const txt = el("span", "txt", `${x.store} · ${krR(x.total)}`);
-          txt.append(el("span", "meta", x.date.split("-").reverse().join("/") + (x.from ? " · " + x.from : "") + ` · ${x.items} artículos`));
-          const del = el("button", "del", "×"); del.type = "button"; del.setAttribute("aria-label", "Quitar boleta");
-          del.addEventListener("click", async () => renderReceipts(await api("/api/receipts/" + x.id, { method: "DELETE" })));
-          li.append(txt, del); ul.append(li);
-        }
-        ul.parentElement.classList.toggle("hidden", !(r.recent || []).length);
-      }
-      async function loadReceipts() { try { renderReceipts(await api("/api/receipts")); } catch { /* invitados o sin red */ } }
-      $("rcFile").addEventListener("change", async () => {
-        const f = $("rcFile").files[0];
-        $("rcFile").value = "";
-        if (!f) return;
-        $("rcBtn").textContent = "Leyendo la boleta…";
-        try {
-          const j = await sendPhoto("/api/receipts", f, { "X-From": encodeURIComponent(store.get("who") || "") });
-          renderReceipts(j);
-          flash(`Boleta de ${j.receipt.store}: ${krR(j.receipt.total)}`);
-        } catch (err) { flash(err.message || "No se pudo leer la boleta"); }
-        $("rcBtn").textContent = "Agregar boleta (foto)";
-      });
-
-      $("clearDone").addEventListener("click", async () => renderShop((await api("/api/shopping/comprados", { method: "DELETE" })).items));
-
-      // ---------- Notas ----------
-      function renderNotes(notes) {
-        const ul = $("noteList");
-        ul.replaceChildren();
-        if (!notes.length) { ul.append(el("li", "empty", "No hay notas en el panel")); return; }
-        for (const n of notes.slice().reverse()) {
-          const li = el("li");
-          if (n.kind === "voice") {
-            const play = el("button", "play", "▶"); play.type = "button"; play.setAttribute("aria-label", "Escuchar nota de voz");
-            play.addEventListener("click", () => playVoice(n, play));
-            li.append(play);
-          }
-          const txt = el("span", "txt", n.kind === "voice" ? "Nota de voz · " + Math.floor(n.seconds / 60) + ":" + String(n.seconds % 60).padStart(2, "0") : n.text);
-          txt.append(el("span", "meta", "Para " + n.to + (n.from ? " · de " + n.from : "")));
-          const del = el("button", "del", "×"); del.type = "button"; del.setAttribute("aria-label", "Quitar nota");
-          del.addEventListener("click", async () => renderNotes((await api("/api/notes/" + n.id, { method: "DELETE" })).notes));
-          li.append(txt, del);
-          ul.append(li);
-        }
-      }
-      $("noteForm").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const text = $("noteText").value.trim();
-        if (!text) return;
-        $("noteText").value = "";
-        // Para una persona que no está: se guarda como recado y aparece cuando llegue
-        if ($("noteWhenHome").checked && $("noteTo").value !== "Todos") {
-          const r = await api("/api/errands", { method: "POST", body: { to: $("noteTo").value, text, from: store.get("who") || "" } });
-          $("noteWhenHome").checked = false;
-          if (r.now) load();
-          flash(r.now ? `${$("noteTo").value} ya está en casa: la nota está en el panel` : `Se mostrará cuando llegue ${$("noteTo").value}`);
-          return;
-        }
-        renderNotes((await api("/api/notes", { method: "POST", body: { to: $("noteTo").value, text, from: store.get("who") || "" } })).notes);
-        $("status").textContent = "Nota enviada al panel";
-        setTimeout(() => ($("status").textContent = ""), 2500);
-      });
-
-      $("noteTo").addEventListener("change", () => $("whenHomeWrap").classList.toggle("hidden", $("noteTo").value === "Todos"));
-
-      // ---------- Recetas: enlace o foto → modo cocina en la tablet ----------
-      function recipeDone(r) {
-        const box = $("rpResult"); box.replaceChildren();
-        box.append(el("p", "meta2", `«${r.title}» está abierta en la tablet (${r.steps.length} pasos).`));
-        if (r.ingredients.length) {
-          const b = el("button", "ghost-btn", "Pasar los ingredientes a la compra"); b.type = "button"; b.style.width = "100%";
-          b.addEventListener("click", async () => { const j = await api("/api/shopping", { method: "POST", body: { text: r.ingredients.slice(0, 30) } }); renderShop(j.items); b.disabled = true; b.textContent = "Ingredientes agregados"; });
-          box.append(b);
-        }
-      }
-      $("rpForm").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const url = $("rpUrl").value.trim();
-        if (!url) return;
-        const btn = $("rpForm").querySelector("button"); btn.disabled = true; btn.textContent = "Leyendo la receta…";
-        try { const j = await api("/api/recipe", { method: "POST", body: { url } }); $("rpUrl").value = ""; recipeDone(j.recipe); }
-        catch (err) { flash(err.message || "No se pudo abrir la receta"); }
-        btn.disabled = false; btn.textContent = "Abrir en la tablet";
-      });
-      $("rpFile").addEventListener("change", async () => {
-        const f = $("rpFile").files[0];
-        $("rpFile").value = "";
-        if (!f) return;
-        $("rpBtn").textContent = "Leyendo la receta…";
-        try { recipeDone((await sendPhoto("/api/recipe/photo", f)).recipe); }
-        catch (err) { flash(err.message || "No se pudo leer la receta"); }
-        $("rpBtn").textContent = "Foto de una receta";
-      });
-
-      // ---------- Quién está en casa ----------
-      const hmT = (t) => new Date(t).toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Europe/Stockholm" });
-      function renderPresence(p) {
-        const box = $("hPresence"); box.replaceChildren();
-        const names = Object.keys(p || {});
-        if (!names.length) box.append(el("p", "meta2", "Nadie avisa todavía. Toca «Llegué» o «Salí», o configura el Atajo del iPhone (abajo)."));
-        for (const n of names) box.append(el("p", "", `${n}: ${p[n].home ? "en casa desde las " : "salió a las "}${hmT(p[n].at)}`));
-      }
-      async function loadPresence() { try { renderPresence((await api("/api/presence")).presence); } catch { /* */ } }
-      async function setPresence(state) {
-        const who = store.get("who");
-        if (!who) { flash("Primero elige quién eres (arriba a la derecha)"); return; }
-        try {
-          const r = await api("/api/presence", { method: "POST", body: { who, state } });
-          renderPresence(r.presence);
-          flash(r.home ? (r.delivered.length ? `Tienes ${r.delivered.length} ${r.delivered.length === 1 ? "recado" : "recados"} en el panel` : "Listo: en casa") : "Listo: fuera de casa");
-        } catch (err) { flash(err.message || "No se pudo avisar"); }
-      }
-      $("prHome").addEventListener("click", () => setPresence("llegue"));
-      $("prAway").addEventListener("click", () => setPresence("sali"));
-      $("prUrl").textContent = location.origin + "/api/presence";
-      $("prAuth").textContent = "Bearer " + key;
-
-      // ---------- Notas de voz ----------
-      let player = null;
-      async function playVoice(n, btn) {
-        if (player) { player.audio.pause(); URL.revokeObjectURL(player.url); const same = player.id === n.id; player.btn.textContent = "▶"; player = null; if (same) return; }
-        btn.textContent = "…";
-        try {
-          const r = await fetch("/api/notes/" + n.id + "/audio", { headers: { Authorization: "Bearer " + key } });
-          if (!r.ok) throw new Error();
-          const url = URL.createObjectURL(await r.blob());
-          const audio = new Audio(url);
-          player = { id: n.id, audio, url, btn };
-          audio.onended = () => { btn.textContent = "▶"; URL.revokeObjectURL(url); player = null; };
-          btn.textContent = "■";
-          await audio.play();
-        } catch { btn.textContent = "▶"; player = null; $("status").textContent = "No se pudo reproducir la nota"; }
-      }
-
-      const MAX_REC = 60;
-      let rec = null; // { recorder, chunks, stream, start, timer }
-      const canRecord = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
-      if (!canRecord) { $("recBtn").disabled = true; $("recHint").textContent = "Este navegador no permite grabar audio."; }
-      function pickMime() {
-        for (const t of ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"]) {
-          if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) return t;
-        }
-        return "";
-      }
-      async function startRec() {
-        let stream;
-        try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
-        catch { $("status").textContent = "Permite el micrófono para grabar notas de voz"; return; }
-        const mime = pickMime();
-        const recorder = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 48000 } : undefined);
-        rec = { recorder, chunks: [], stream, start: Date.now(), timer: null };
-        recorder.ondataavailable = (e) => { if (e.data && e.data.size) rec.chunks.push(e.data); };
-        recorder.onstop = sendRec;
-        recorder.start(1000);
-        $("recBtn").classList.add("on");
-        const tickRec = () => {
-          const s = Math.floor((Date.now() - rec.start) / 1000);
-          $("recText").textContent = "Grabando " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0") + " · toca para enviar";
-          if (s >= MAX_REC) stopRec();
-        };
-        tickRec(); rec.timer = setInterval(tickRec, 250);
-      }
-      function stopRec() {
-        if (!rec || rec.recorder.state === "inactive") return;
-        clearInterval(rec.timer);
-        rec.recorder.stop();
-        rec.stream.getTracks().forEach((t) => t.stop());
-      }
-      async function sendRec() {
-        const r = rec; rec = null;
-        $("recBtn").classList.remove("on");
-        $("recText").textContent = "Grabar nota de voz";
-        const seconds = Math.max(1, Math.round((Date.now() - r.start) / 1000));
-        const type = (r.recorder.mimeType || (r.chunks[0] && r.chunks[0].type) || "audio/mp4");
-        const blob = new Blob(r.chunks, { type });
-        if (seconds < 1 || blob.size < 500) { $("status").textContent = "La grabación es demasiado corta"; return; }
-        $("recBtn").disabled = true; $("status").textContent = "Enviando nota de voz…";
-        try {
-          const res = await fetch("/api/notes/voice", {
-            method: "POST", body: blob,
-            headers: { Authorization: "Bearer " + key, "Content-Type": type, "X-Note-To": encodeURIComponent($("noteTo").value),
-              "X-Note-From": encodeURIComponent(store.get("who") || ""), "X-Note-Seconds": String(seconds) },
-          });
-          const j = await res.json();
-          if (!j.ok) throw new Error(j.error);
-          renderNotes(j.notes);
-          $("status").textContent = "Nota de voz enviada al panel";
-        } catch (e) { $("status").textContent = "No se pudo enviar: " + (e.message || "sin conexión"); }
-        $("recBtn").disabled = false;
-        setTimeout(() => ($("status").textContent = ""), 3000);
-      }
-      $("recBtn").addEventListener("click", () => (rec ? stopRec() : startRec()));
-
-      // ---------- Conexión en vivo: los cambios de otros llegan al momento ----------
-      let live = null, liveRetry = 2000, livePing = null, livePong = 0;
-      function connectLive() {
-        if (!window.WebSocket || document.visibilityState !== "visible") return;
-        if (live && live.readyState <= 1) return; // ya hay una conexión abierta o abriéndose
-        try { live = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/live", ["nexus", key]); }
-        catch { return; }
-        live.onopen = () => {
-          liveRetry = 2000; livePong = Date.now(); clearInterval(livePing);
-          // Si el servidor deja de contestar (conexión muerta), se cierra y se abre otra
-          livePing = setInterval(() => {
-            if (Date.now() - livePong > 60000) { try { live.close(); } catch { /* */ } return; }
-            try { live.send("ping"); } catch { /* */ }
-          }, 20000);
-        };
-        live.onmessage = (ev) => {
-          livePong = Date.now();
-          if (ev.data === "pong") return;
-          let msg; try { msg = JSON.parse(ev.data); } catch { return; }
-          if (msg.type === "shopping" && Array.isArray(msg.items)) renderShop(msg.items);
-          if (msg.type === "presence" && msg.presence) renderPresence(msg.presence);
-          if (msg.type === "lightsstate") {
-            if (msg.id && ltWait.has(msg.id)) { ltWait.get(msg.id)(msg.ok, msg.msg); ltWait.delete(msg.id); }
-            ltAdapter.onLive(msg);
-          }
-          if (msg.type === "tvresult" && tvWait.has(msg.id)) { tvWait.get(msg.id)(msg.ok, msg.msg); tvWait.delete(msg.id); }
-          if (msg.type === "receipts" && store.get("tab") === "shop") loadReceipts();
-          if (msg.type === "notes" && Array.isArray(msg.notes) && !player) renderNotes(msg.notes);
-          if (msg.type === "powerMonth" && msg.powerMonth) renderPower(msg.powerMonth);
-          if (msg.type === "chores" && Array.isArray(msg.chores)) renderChores(msg.chores);
-          if (msg.type === "plants" && Array.isArray(msg.plants) && store.get("tab") === "house") renderPlants(msg.plants);
-          if (msg.type === "menu" && Array.isArray(msg.menu) && !document.activeElement.closest("#menuList")) renderMenu(msg.menu);
-        };
-        live.onclose = () => { clearInterval(livePing); live = null; if (document.visibilityState === "visible") { setTimeout(connectLive, liveRetry); liveRetry = Math.min(liveRetry * 2, 60000); } };
-        live.onerror = () => { try { live.close(); } catch { /* */ } };
-      }
-      connectLive();
-      document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState !== "visible") return;
-        // Al volver a la app la conexión puede estar muerta sin avisar: se prueba y si no, se rehace
-        if (live && live.readyState === 1) { try { live.send("ping"); } catch { /* */ } if (Date.now() - livePong > 30000) { try { live.close(); } catch { /* */ } live = null; } }
-        if (!live || live.readyState > 1) { live = null; connectLive(); }
-        if (store.get("tab") === "lights") loadLights();
-      });
-
-      // ---------- Luz: gasto del mes y kWh de la factura ----------
-      const MES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
-      const krf = (v) => "~" + Math.round(v).toLocaleString("es-CL") + " kr";
-      (function months() {
-        const d = new Date(); d.setDate(1);
-        for (let i = 0; i < 3; i++) {
-          d.setMonth(d.getMonth() - 1);
-          const v = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
-          $("pwMonth").append(new Option(MES[d.getMonth()] + " " + d.getFullYear(), v));
-        }
-      })();
-      function renderPower(pm) {
-        const c = pm.current;
-        if (c) {
-          $("pwNow").textContent = krf(c.kr); $("pwNowL").textContent = `${c.label.split(" ")[0]} hasta hoy · ~${c.kwh} kWh`;
-          $("pwFc").textContent = krf(c.forecastKr); $("pwFcL").textContent = `previsión del mes · ~${c.forecastKwh} kWh`;
-          $("pwBasis").textContent = `Estimado con ${c.basis} y el precio real de cada hora, con red, impuesto e IVA.`;
-        }
-        renderAppl(c);
-        const ul = $("pwList"); ul.replaceChildren();
-        if (!pm.past || !pm.past.length) { const li = el("li", "empty", "Aún no hay ninguno."); ul.append(li); return; }
-        for (const r of pm.past) {
-          const li = el("li");
-          const txt = el("span", "txt", r.label.charAt(0).toUpperCase() + r.label.slice(1) + " · " + krf(r.kr));
-          txt.append(el("span", "meta", r.kwh + " kWh"));
-          const del = el("button", "del", "✕"); del.type = "button"; del.setAttribute("aria-label", "Quitar");
-          del.addEventListener("click", async () => {
-            try { renderPower(await api("/api/power/readings/" + r.month, { method: "DELETE" })); } catch { /* */ }
-          });
-          li.append(txt, del); ul.append(li);
-        }
-      }
-      // Equipos de la casa
-      function renderAppl(c) {
-        const ul = $("pwAppl"); ul.replaceChildren();
-        if (!c || !c.breakdown) {
-          ul.append(el("li", "empty", "Aún no hay equipos anotados."));
-          $("pwApplNote").textContent = "Anota los equipos siempre encendidos o de uso diario y el mes se calcula con ellos y con lo que miden los Shelly.";
-          $("pwApplEdit").textContent = "Agregar equipos"; return;
-        }
-        $("pwApplEdit").textContent = "Editar equipos";
-        const f = (x) => String(x).replace(".", ",");
-        for (const r of c.breakdown) {
-          const li = el("li"); const txt = el("span", "txt", `${r.name} · ${krf(r.kr)}`);
-          txt.append(el("span", "meta", r.measured
-            ? `Medido: hoy ${f(r.measured.today)} kWh · este mes ${f(r.measured.month)} kWh (${f(r.measured.monthKr)} kr) · ${r.share} %`
-            : `${f(r.kwhDay)} kWh al día · ${f(r.kwhMonth)} kWh al mes · ${r.share} %`));
-          li.append(txt); ul.append(li);
-        }
-        const sum = c.breakdown.reduce((t, r) => t + r.kwhDay, 0);
-        $("pwApplNote").textContent = c.billPerDay ? `La última factura da ${f(c.billPerDay)} kWh al día; la lista suma ${f(Math.round(sum * 10) / 10)}.` : "";
-      }
-      let apItems = [];
-      function drawApplEd() {
-        const box = $("pwApplRows"); box.replaceChildren();
-        apItems.forEach((a, i) => {
-          const row = el("div", "ap-row");
-          const name = document.createElement("input"); Object.assign(name, { type: "text", maxLength: 50, value: a.name || "", placeholder: "Equipo", className: "ap-name" }); name.setAttribute("aria-label", "Equipo");
-          name.addEventListener("input", () => { a.name = name.value; });
-          const mode = document.createElement("select"); mode.setAttribute("aria-label", "Cómo se mide");
-          for (const [v, t] of [["w", "Watts y horas"], ["y", "kWh al año"]]) { const o = document.createElement("option"); o.value = v; o.textContent = t; mode.append(o); }
-          const year = Number(a.kwhYear) > 0 || a.mode === "y"; mode.value = year ? "y" : "w";
-          mode.addEventListener("change", () => { a.mode = mode.value; if (mode.value === "w") delete a.kwhYear; else a.kwhYear = a.kwhYear || 200; drawApplEd(); });
-          const num = (v, ph, set) => { const n = document.createElement("input"); Object.assign(n, { type: "number", inputMode: "decimal", min: "0", step: "any", value: v == null ? "" : String(v), placeholder: ph }); n.setAttribute("aria-label", ph); n.addEventListener("input", () => set(Number(n.value))); return n; };
-          const del = el("button", "ghost-btn", "Quitar"); del.type = "button";
-          del.addEventListener("click", () => { apItems.splice(i, 1); drawApplEd(); });
-          row.append(name, mode);
-          if (year) row.append(num(a.kwhYear, "kWh al año", (v) => { a.kwhYear = v; }));
-          else row.append(num(a.w, "Watts", (v) => { a.w = v; }), num(a.h, "Horas al día", (v) => { a.h = v; }));
-          row.append(del); box.append(row);
-        });
-      }
-      $("pwApplEdit").addEventListener("click", async () => {
-        const ed = $("pwApplEd");
-        if (!ed.classList.contains("hidden")) { ed.classList.add("hidden"); return; }
-        try {
-          const j = await api("/api/appliances");
-          apItems = (j.items && j.items.length ? j.items : j.examples || []).map((a) => ({ ...a }));
-          if (!j.items || !j.items.length) $("status").textContent = "Valores típicos de ejemplo: cámbialos por los de ustedes";
-        } catch { apItems = []; }
-        drawApplEd(); ed.classList.remove("hidden");
-      });
-      $("pwApplAdd").addEventListener("click", () => { apItems.push({ name: "", w: 0, h: 0 }); drawApplEd(); });
-      $("pwApplSave").addEventListener("click", async (e) => {
-        const b = e.currentTarget; b.disabled = true;
-        try {
-          const items = apItems.map(({ mode, ...a }) => (mode === "y" ? { name: a.name, kwhYear: a.kwhYear } : mode === "w" ? { name: a.name, w: a.w, h: a.h } : a));
-          const j = await api("/api/appliances", { method: "PUT", body: { items } });
-          if (j.powerMonth) renderPower(j.powerMonth);
-          $("pwApplEd").classList.add("hidden"); $("status").textContent = "Equipos guardados";
-        } catch (err) { $("status").textContent = err.message || "No se pudo guardar"; }
-        b.disabled = false; setTimeout(() => ($("status").textContent = ""), 3000);
-      });
-      async function loadPower() {
-        try { renderPower(await api("/api/power/month")); } catch { /* sin conexión */ }
-      }
-      $("pwForm").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        if (!$("pwKwh").value) return;
-        try {
-          renderPower(await api("/api/power/readings", { method: "POST", body: { month: $("pwMonth").value, kwh: $("pwKwh").value } }));
-          $("pwKwh").value = ""; $("status").textContent = "Consumo guardado";
-        } catch (err) { $("status").textContent = err.message || "No se pudo guardar"; }
-        setTimeout(() => ($("status").textContent = ""), 3000);
-      });
-
-      // ---------- Menú de la semana ----------
-      const fMenuDay = new Intl.DateTimeFormat("es-CL", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" });
-      function renderMenu(list) {
-        const ul = $("menuList"); ul.replaceChildren();
-        list.forEach((d, i) => {
-          const li = el("li", "menu-li" + (i === 0 ? " today" : ""));
-          li.append(el("div", "d", i === 0 ? "Hoy" : i === 1 ? "Mañana" : fMenuDay.format(new Date(d.date + "T12:00:00Z"))));
-          const meal = el("input"); meal.type = "text"; meal.maxLength = 80; meal.placeholder = "¿Qué cenamos?"; meal.value = d.meal || "";
-          const ing = el("input"); ing.type = "text"; ing.maxLength = 300; ing.placeholder = "Ingredientes (opcional)"; ing.value = (d.ingredients || []).join(", ");
-          const save = async () => { try { await api("/api/menu/" + d.date, { method: "PUT", body: { meal: meal.value, ingredients: ing.value } }); } catch { /* */ } };
-          meal.addEventListener("change", save); ing.addEventListener("change", save);
-          li.append(meal, ing); ul.append(li);
-        });
-      }
-      async function loadMenu() { try { renderMenu((await api("/api/menu")).menu); } catch { /* sin conexión */ } }
-      $("menuShop").addEventListener("click", async () => {
-        try {
-          const j = await api("/api/menu/shop", { method: "POST", body: {} });
-          renderShop(j.items);
-          $("status").textContent = j.added.length ? "Añadido a la compra: " + j.added.join(", ") : "Ya estaba todo en la lista";
-        } catch (err) { $("status").textContent = err.message || "No se pudo"; }
-        setTimeout(() => ($("status").textContent = ""), 4000);
-      });
-
-      // ---------- Casa: plantas, luces, familia lejos y vacaciones ----------
-      const fShortDay = new Intl.DateTimeFormat("es-CL", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
-      const niceDay = (k) => fShortDay.format(new Date(k + "T12:00:00Z"));
-      const flash = (t) => { $("status").textContent = t; setTimeout(() => ($("status").textContent = ""), 3000); };
-      function renderPlants(list) {
-        const box = $("hPlants"); box.replaceChildren();
-        if (!list.length) { box.append(el("p", "meta2", "No hay plantas anotadas (se agregan desde el panel).")); return; }
-        for (const p of list) {
-          const row = el("div", "h-row");
-          const txt = el("span", "grow", p.name);
-          txt.append(el("span", "sub", p.pending ? (p.late ? `Atrasado ${p.late} días` : "Toca regar hoy") : `Próximo riego: ${niceDay(p.due)}`));
-          const b = el("button", "small-btn", "Regadas"); b.type = "button";
-          b.addEventListener("click", async () => { try { renderPlants((await api("/api/plants/" + p.id + "/water", { method: "POST" })).plants); flash("¡Regadas!"); } catch { /* */ } });
-          row.append(txt, b); box.append(row);
-        }
-      }
-      function renderDevices(j) {
-        const box = $("hDevices"); box.replaceChildren();
-        if (!j || !j.configured || !j.devices || !j.devices.length) {
-          // Las ampolletas Shelly las controla la tablet: están en la pestaña Luces
-          const go = el("button", "ghost-btn", "Ir a Luces"); go.type = "button";
-          go.addEventListener("click", () => { tab("lights"); scrollTo(0, 0); });
-          const p = el("p", "meta2", "Las ampolletas se controlan en la pestaña Luces. ");
-          box.append(p, go); return;
-        }
-        for (const d of j.devices) {
-          const row = el("div", "h-row");
-          const txt = el("span", "grow", d.name);
-          txt.append(el("span", "sub", (d.room ? d.room + " · " : "") + (d.online ? (d.on ? "Encendido" : "Apagado") : "Desconectado")));
-          const sw = el("button", "sw"); sw.type = "button"; sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", String(!!d.on)); sw.setAttribute("aria-label", d.name);
-          if (!d.online) sw.disabled = true;
-          sw.addEventListener("click", async () => {
-            const on = sw.getAttribute("aria-checked") !== "true";
-            sw.setAttribute("aria-checked", String(on));
-            try { await api("/api/devices/" + d.key, { method: "POST", body: { on } }); } catch { sw.setAttribute("aria-checked", String(!on)); flash("No se pudo cambiar"); }
-          });
-          row.append(txt, sw); box.append(row);
-        }
-      }
-      const ZONES = [["Chile", "America/Santiago"], ["Argentina", "America/Argentina/Buenos_Aires"], ["España", "Europe/Madrid"], ["México", "America/Mexico_City"],
-        ["Colombia", "America/Bogota"], ["Perú", "America/Lima"], ["Uruguay", "America/Montevideo"], ["Venezuela", "America/Caracas"], ["Ecuador", "America/Guayaquil"],
-        ["Bolivia", "America/La_Paz"], ["Paraguay", "America/Asuncion"], ["Brasil", "America/Sao_Paulo"], ["Cuba", "America/Havana"], ["Nueva York", "America/New_York"], ["Londres", "Europe/London"]];
-      for (const [n, tz] of ZONES) $("abZone").append(new Option(n, tz));
-      let abroad = [];
-      const timeIn = (tz) => new Intl.DateTimeFormat("es-CL", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: tz }).format(new Date());
-      function renderAbroad(list) {
-        abroad = list;
-        const box = $("hAbroad"); box.replaceChildren();
-        for (const [i, x] of list.entries()) {
-          const row = el("div", "h-row");
-          const txt = el("span", "grow", x.name); txt.append(el("span", "sub", "Allí son las " + timeIn(x.tz)));
-          const del = el("button", "del", "✕"); del.type = "button"; del.setAttribute("aria-label", "Quitar");
-          del.addEventListener("click", () => saveAbroad(abroad.filter((_, j) => j !== i)));
-          row.append(txt, del); box.append(row);
-        }
-        $("abAdd").disabled = list.length >= 3;
-      }
-      async function saveAbroad(list) {
-        try { renderAbroad((await api("/api/abroad", { method: "PUT", body: { abroad: list } })).abroad); } catch (err) { flash(err.message || "No se pudo guardar"); }
-      }
-      $("abAdd").addEventListener("click", () => {
-        const tz = $("abZone").value;
-        const name = $("abName").value.trim() || ZONES.find((z) => z[1] === tz)[0];
-        $("abName").value = "";
-        saveAbroad([...abroad, { name, tz }]);
-      });
-      function renderVacation(v) {
-        $("vacFrom").value = v ? v.from : ""; $("vacTo").value = v ? v.to : "";
-        $("vacState").textContent = v ? `De vacaciones del ${niceDay(v.from)} al ${niceDay(v.to)}.` : "El panel se atenúa, las alarmas no suenan y no hay resúmenes mientras estén fuera.";
-        $("vacOff").disabled = !v;
-      }
-      $("vacSave").addEventListener("click", async () => {
-        try { renderVacation((await api("/api/vacation", { method: "PUT", body: { from: $("vacFrom").value, to: $("vacTo").value } })).vacation); flash("Vacaciones guardadas. ¡Buen viaje!"); }
-        catch (err) { flash(err.message || "Revisa las fechas"); }
-      });
-      $("vacOff").addEventListener("click", async () => {
-        try { await api("/api/vacation", { method: "DELETE" }); renderVacation(null); flash("Modo vacaciones quitado"); } catch { /* */ }
-      });
-      async function loadHouse() {
-        const safe = (p) => p.catch(() => null);
-        const [pl, dv, ab, va] = await Promise.all([safe(api("/api/plants")), safe(api("/api/devices")), safe(api("/api/abroad")), safe(api("/api/vacation"))]);
-        if (pl) renderPlants(pl.plants);
-        renderDevices(dv);
-        if (ab) renderAbroad(ab.abroad);
-        if (va) renderVacation(va.vacation);
-      }
-
-      // ---------- Tareas de la casa ----------
-      function renderChores(list) {
-        const ul = $("choreList"); ul.replaceChildren();
-        if (!list.length) { ul.append(el("li", "empty", "Aún no hay tareas.")); return; }
-        for (const c of list) {
-          const li = el("li", c.dueIn <= 0 ? "due" : "");
-          const when = c.dueIn < 0 ? `atrasada ${-c.dueIn} d` : c.dueIn === 0 ? "toca hoy" : c.dueIn === 1 ? "mañana" : `en ${c.dueIn} días`;
-          const txt = el("span", "txt", c.name);
-          txt.append(el("span", "meta", when + (c.who ? " · le toca a " + c.who : "")));
-          const done = el("button", "chore-done", "Hecho"); done.type = "button";
-          done.addEventListener("click", async () => {
-            try { const j = await api("/api/chores/" + c.id + "/done", { method: "POST" }); renderChores(j.chores); $("status").textContent = "Hecho: " + c.name; setTimeout(() => ($("status").textContent = ""), 2500); } catch { /* */ }
-          });
-          li.append(txt, done); ul.append(li);
-        }
-      }
-      async function loadChores() { try { renderChores((await api("/api/chores")).chores); } catch { /* sin conexión */ } }
-      $("choreForm").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const name = $("choreName").value.trim();
-        if (!name) return;
-        try { const j = await api("/api/chores", { method: "POST", body: { name, every: Number($("choreEvery").value) } }); renderChores(j.chores); $("choreName").value = ""; }
-        catch (err) { $("status").textContent = err.message || "No se pudo agregar"; }
-      });
-
-      // ---------- Invitar: enlace temporal para una visita ----------
-      $("inviteBtn").addEventListener("click", async () => {
-        try {
-          const j = await api("/api/guests", { method: "POST", body: { hours: 24 } });
-          const url = j.guest.url;
-          if (navigator.share) { await navigator.share({ title: "NEXUS · lista de compras", text: "Lista de compras y notas de casa (válido 24 h)", url }).catch(() => {}); }
-          else if (navigator.clipboard) { await navigator.clipboard.writeText(url); $("status").textContent = "Enlace copiado: válido 24 horas"; }
-          else prompt("Enlace de invitado (24 h):", url);
-        } catch (err) { $("status").textContent = err.message || "No se pudo crear el enlace"; }
-      });
-
-      // ---------- Cumpleaños desde un archivo de Contactos (vCard) ----------
-      // El archivo se lee en el propio celular: al servidor solo van los nombres y las fechas.
-      function birthdaysFromVcf(text) {
-        const lines = text.replace(/\r?\n[ \t]/g, "").split(/\r?\n/); // líneas "dobladas" del formato vCard
-        const out = [];
-        let name = "", bday = "";
-        const unesc = (v) => v.replace(/\\([,;\\])/g, "$1").replace(/\\n/gi, " ").trim();
-        for (const line of lines) {
-          const up = line.toUpperCase();
-          if (up.startsWith("BEGIN:VCARD")) { name = ""; bday = ""; continue; }
-          if (up.startsWith("FN") && /^FN[;:]/i.test(line)) { name = unesc(line.slice(line.indexOf(":") + 1)); continue; }
-          if (!name && /^N[;:]/i.test(line)) { const p = line.slice(line.indexOf(":") + 1).split(";"); name = unesc([p[1], p[0]].filter(Boolean).join(" ")); continue; }
-          if (/^(item\d+\.)?BDAY[;:]/i.test(line)) { bday = line.slice(line.lastIndexOf(":") + 1).trim(); continue; }
-          if (up.startsWith("END:VCARD")) {
-            let m = bday.match(/^(\d{4})-?(\d{2})-?(\d{2})/) || bday.match(/^--(\d{2})-?(\d{2})/);
-            if (name && m) {
-              const date = m.length === 4 ? `${m[1]}-${m[2]}-${m[3]}` : `${m[1]}-${m[2]}`;
-              out.push({ name, date });
-            }
-          }
-        }
-        return out;
-      }
-      $("vcfFile").addEventListener("change", async (e) => {
-        const file = e.target.files && e.target.files[0];
-        e.target.value = "";
-        if (!file) return;
-        try {
-          const items = birthdaysFromVcf(await file.text());
-          if (!items.length) { $("status").textContent = "No encontré cumpleaños en ese archivo"; return; }
-          if (!confirm(`Encontré ${items.length} cumpleaños. ¿Enviarlos a NEXUS? (Sustituyen a los importados antes; los guardados a mano no se tocan.)`)) return;
-          const j = await api("/api/dates/import", { method: "POST", body: { items } });
-          $("status").textContent = j.message || "Cumpleaños importados";
-        } catch (err) { $("status").textContent = "No se pudo importar: " + (err.message || "error"); }
-        setTimeout(() => ($("status").textContent = ""), 5000);
-      });
-
-      // ---------- Pestañas y actualización ----------
-      function tab(which) {
-        for (const [t, id] of [["shop", "tabShop"], ["notes", "tabNotes"], ["menu", "tabMenu"], ["chores", "tabChores"], ["power", "tabPower"], ["house", "tabHouse"], ["tv", "tabTv"], ["lights", "tabLights"]]) {
-          $(t).classList.toggle("hidden", t !== which);
-          $(id).setAttribute("aria-selected", String(t === which));
-        }
-        store.set("tab", which);
-        if (which === "power") loadPower();
-        if (which === "chores") loadChores();
-        if (which === "menu") loadMenu();
-        if (which === "house") { loadHouse(); loadPresence(); }
-        if (which === "shop") loadReceipts();
-        if (which === "lights") { loadLights(); if (window.NexusUsageChart) { if (!ltChart) ltChart = window.NexusUsageChart.mount($("ltChart"), () => api("/api/lights/history")); else ltChart.refresh(); } }
-      }
-      let ltChart = null;
-      $("tabShop").addEventListener("click", () => tab("shop"));
-      $("tabNotes").addEventListener("click", () => tab("notes"));
-      $("tabPower").addEventListener("click", () => tab("power"));
-      $("tabChores").addEventListener("click", () => tab("chores"));
-      $("tabMenu").addEventListener("click", () => tab("menu"));
-      $("tabHouse").addEventListener("click", () => tab("house"));
-      $("tabTv").addEventListener("click", () => tab("tv"));
-      $("tabLights").addEventListener("click", () => tab("lights"));
-
-      // ---------- Tele: la orden pasa por el servidor a la tablet de la cocina ----------
-      const tvWait = new Map();
-      async function tvSend(action, arg, btn) {
-        if (btn) btn.disabled = true;
-        $("tvState").textContent = "Enviando…";
-        try {
-          const j = await api("/api/tv", { method: "POST", body: { action, arg: arg || "" } });
-          const t = setTimeout(() => { tvWait.delete(j.id); $("tvState").textContent = "No llegó respuesta de las luces. Revisa que tengan conexión."; if (btn) btn.disabled = false; }, 15000);
-          tvWait.set(j.id, (ok, msg) => { clearTimeout(t); $("tvState").textContent = ok ? "Listo." : "No se pudo: " + (msg || "la TV Box no responde"); if (btn) btn.disabled = false; });
-        } catch (err) { $("tvState").textContent = "No se pudo enviar: " + (err.message || "error"); if (btn) btn.disabled = false; }
-      }
-      document.querySelectorAll("[data-tv]").forEach((b) => b.addEventListener("click", () => tvSend(b.dataset.tv, b.dataset.arg, b)));
-      $("tvSearch").addEventListener("submit", (e) => { e.preventDefault(); const q = $("tvQ").value.trim(); if (q) { tvSend($("tvYt").checked ? "ytsearch" : "search", q); $("tvQ").value = ""; $("tvQ").blur(); } });
-      // ---------- Luces: vista Habitaciones (roomsview.js + devstate.js, igual que la tablet) ----------
-      // Las órdenes pasan por el servidor a la tablet (o a la nube de Shelly). Candados por habitación
-      // y para los enchufes con las mismas claves y reglas que la tablet.
-      const ltWait = new Map();
-      let ltBulbs = [], ltEnergy = null, ltScheds = [], ltRooms = null;
-      const ltLocks = NexusDevState.SectorLocks({ ttl: 30000 });
-      const ltAdapter = NexusRooms.serverAdapter({
-        api, locks: ltLocks,
-        onData: ({ bulbs, energy, schedules }) => {
-          ltBulbs = bulbs;
-          if (energy !== undefined) ltEnergy = energy;
-          renderUse(ltEnergy, bulbs);
-          if (schedules !== ltScheds) { ltScheds = schedules; renderScheds(); }
-          if (document.activeElement !== $("scWhat")) fillSchedWhat(bulbs);
-        },
-      });
-      async function loadLights() {
-        if (!ltRooms) ltRooms = NexusRooms.mount($("ltRooms"), ltAdapter, { className: "phone", empty: "Todavía no hay luces. Se buscan desde la tablet: Casa → Luces." });
-        try { await ltAdapter.refresh(); }
-        catch (e) { $("ltState").textContent = "No se pudieron cargar las luces."; }
-      }
-      // Estado nuevo que llega en vivo o tras una orden
-      function renderLights(all, scheds) { ltAdapter.onLive({ type: "lightsstate", bulbs: all, schedules: scheds }); }
-      // Consumo de las ampolletas (lo mide cada Shelly y lo suma el servidor)
-      function renderUse(e, bulbs) {
-        const f = (x, d) => Number(x || 0).toFixed(d).replace(".", ",");
-        const w = bulbs.filter((b) => !b.off).reduce((t, b) => t + (b.power || 0), 0);
-        $("ltUse").textContent = e
-          ? `Consumo de luces y enchufes: ahora ${f(w, 0)} W. Hoy ${f(e.today.kwh, 2)} kWh (${f(e.today.kr, 2)} kr). Este mes ${f(e.month.kwh, 2)} kWh (${f(e.month.kr, 2)} kr).` + (e.prev ? ` Mes pasado ${f(e.prev.kr, 2)} kr.` : "")
-          : (bulbs.length ? `Consumo de las luces ahora: ${f(w, 0)} W. El gasto en coronas aparece cuando la tablet lleve media hora midiendo.` : "");
-      }
-      function fillSchedWhat(all) {
-        const sel = $("scWhat"), cur = sel.value; sel.replaceChildren();
-        const rooms = [...new Set(all.filter((b) => b.kind !== "plug").map((b) => b.room).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
-        const add = (v, t) => { const o = document.createElement("option"); o.value = v; o.textContent = t; sel.append(o); };
-        for (const r of rooms) {
-          const mine = all.filter((b) => b.kind !== "plug" && b.room === r);
-          add("r:" + r, (mine.length > 1 ? "Luces de " : "Luz de ") + r);
-          if (mine.length > 1) for (const b of mine) add("i:" + b.id, "· " + (b.name || "sin nombre"));
-        }
-        for (const b of all.filter((b) => b.kind !== "plug" && !b.room)) add("i:" + b.id, b.name || "Luz sin nombre");
-        for (const b of all.filter((b) => b.kind === "plug")) add("p:" + b.id, "Enchufe: " + (b.name || "sin nombre"));
-        if (cur && [...sel.options].some((o) => o.value === cur)) sel.value = cur;
-      }
-      function renderScheds() {
-        const ul = $("scList"); ul.replaceChildren();
-        if (!ltScheds.length) { ul.append(el("li", "empty", "Todavía no hay programaciones.")); return; }
-        for (const g of ltScheds) {
-          const li = el("li", g.enable ? "" : "paused");
-          const txt = el("span", "txt", `${g.time} · ${g.on === false ? "Apagar" : "Prender"} ${g.label}`);
-          txt.append(el("span", "meta", (g.once ? "Solo una vez" : g.days.charAt(0).toUpperCase() + g.days.slice(1)) + (g.enable ? "" : " · en pausa")));
-          const sw = el("button", "ghost-btn", g.enable ? "Pausar" : "Activar"); sw.type = "button";
-          sw.addEventListener("click", () => ltSend({ unschedule: { key: g.key, enable: !g.enable } }, sw));
-          const del = el("button", "del", "✕"); del.type = "button"; del.setAttribute("aria-label", "Borrar programación");
-          del.addEventListener("click", () => {
-            if (del.dataset.sure !== "1") { del.dataset.sure = "1"; del.textContent = "¿Borrar?"; setTimeout(() => { del.dataset.sure = ""; del.textContent = "✕"; }, 4000); return; }
-            ltSend({ unschedule: { key: g.key } }, del);
-          });
-          li.append(txt, sw, del); ul.append(li);
-        }
-      }
-      $("scAdd").addEventListener("click", (e) => {
-        const v = $("scWhat").value; if (!v) return;
-        const k = v.slice(0, 1), id = v.slice(2);
-        ltSend({ schedule: { target: id, kind: k === "p" ? "plug" : k === "r" ? "light" : undefined, on: $("scOn").value === "on", time: $("scTime").value, days: $("scDays").value } }, e.currentTarget);
-      });
-      // Programaciones: la orden va a la tablet, que la guarda en cada aparato
-      async function ltSend(cmd, btn) {
-        $("ltState").textContent = "Enviando…";
-        if (btn) btn.disabled = true;
-        const done = (text) => { $("ltState").textContent = text; if (btn) btn.disabled = false; };
-        try {
-          const j = await api("/api/lights", { method: "POST", body: cmd });
-          if (j.done) { done(j.msg ? "Listo, pero " + j.msg + "." : "Listo."); if (Array.isArray(j.bulbs)) renderLights(j.bulbs); return; }
-          const t = setTimeout(() => { ltWait.delete(j.id); done("No llegó respuesta de la tablet. Revisa que esté encendida."); loadLights(); }, 15000);
-          ltWait.set(j.id, (ok, msg) => { clearTimeout(t); done(ok ? (msg ? "Listo, pero " + msg + "." : "Listo.") : "No se pudo: " + (msg || "la tablet no respondió")); if (!ok) loadLights(); });
-        } catch (err) { done("No se pudo enviar: " + (err.message || "error")); loadLights(); }
-      }
-
-      tab(store.get("tab") || "shop");
-
-      // ---------- Avisos de SMHI (amarillo, naranja o rojo en tu zona) ----------
-      const LEVEL_ES = { yellow: "amarillo", orange: "naranja", red: "rojo" };
-      function wTime(iso) {
-        const d = new Date(iso), k = (x) => x.toLocaleDateString("en-CA", { timeZone: "Europe/Stockholm" });
-        const hm = d.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Europe/Stockholm" });
-        const diff = Math.round((Date.parse(k(d)) - Date.parse(k(new Date()))) / 86400000);
-        return (diff === 0 ? "hoy " : diff === 1 ? "mañana " : d.toLocaleDateString("es-CL", { weekday: "long", timeZone: "Europe/Stockholm" }) + " ") + hm;
-      }
-      async function loadWarns() {
-        let list;
-        try { list = (await api("/api/warnings")).warnings || []; } catch { return; }
-        $("warns").replaceChildren(...list.map((w) => {
-          const d = document.createElement("details"); d.className = "warn " + w.level;
-          const s = document.createElement("summary"), when = document.createElement("span");
-          s.append("Aviso " + (LEVEL_ES[w.level] || "") + ": " + w.event);
-          when.className = "w-when";
-          when.textContent = (Date.parse(w.start) <= Date.now() ? "Ya ha empezado" : "Desde " + wTime(w.start)) + (w.end ? " · hasta " + wTime(w.end) : "");
-          const box = document.createElement("div"); box.append(when);
-          s.append(box); d.append(s);
-          if (w.happens) { const p = document.createElement("p"); p.textContent = w.happens; d.append(p); }
-          if (w.affect && w.affect.length) { const ul = document.createElement("ul"); for (const t of w.affect) { const li = document.createElement("li"); li.textContent = t; ul.append(li); } d.append(ul); }
-          const src = document.createElement("p"); src.className = "w-src"; src.textContent = "Fuente: SMHI · " + (w.area || ""); d.append(src);
-          return d;
-        }));
-      }
-      loadWarns();
-      setInterval(loadWarns, 15 * 60 * 1000);
-      document.addEventListener("visibilitychange", () => { if (!document.hidden) loadWarns(); });
-
-      async function load() {
-        try {
-          const [s, n] = await Promise.all([api("/api/shopping"), api("/api/notes")]);
-          renderShop(s.items); renderSug(s.suggest); if (!player && !rec) renderNotes(n.notes);
-        } catch (e) { if (e.message !== "auth") $("status").textContent = "Sin conexión"; }
-      }
-      // La familia viene de la configuración del servidor
-      api("/api/config").then((c) => {
-        if (c.scope === "guest") {
-          for (const id of ["tabChores", "tabPower", "tabMenu", "tabHouse", "tabTv", "tabLights", "recBtn", "recHint", "rcSec", "whenHomeWrap"]) $(id).classList.add("hidden");
-          if (["chores", "power", "menu", "house", "tv", "lights"].includes(store.get("tab"))) tab("shop");
-          const note = el("p", "guest-note", "Estás como invitado: puedes usar la lista de compras y dejar notas.");
-          $("app").prepend(note);
-        }
-        PEOPLE = c.family || [];
-        for (const name of PEOPLE) $("noteTo").append(new Option(name, name));
-        renderWho();
-      }).catch(() => {});
-      load();
-      setInterval(() => { if (document.visibilityState === "visible") load(); }, 15000);
-      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") load(); });
-    })();
-  </script>
+  <script src="js/movil.js"></script>
 </body>
 </html>

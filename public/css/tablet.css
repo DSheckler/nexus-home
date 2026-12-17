@@ -1,0 +1,166 @@
+/* NEXUS Home - sistema visual tablet 1.42: tokens, componentes, navegación por intención.
+   Disciplina tipo Apple: jerarquía, aire, listas agrupadas, segmentados y estados escritos.
+   Sin blur pesado (en la tablet bajaba el cielo a 19 fps). 1rem = 10px a pantalla completa. */
+:root {
+  --nx-bg: var(--bg);
+  --nx-surface: var(--panel);
+  --nx-elevated: var(--panel-solid);
+  --nx-text: var(--text);
+  --nx-muted: var(--muted);
+  --nx-border: var(--line);
+  --nx-accent: #3f6df0;
+  --nx-ok: #2fb36b;
+  --nx-warn: #e8a13a;
+  --nx-danger: #e5484d;
+  --nx-offline: #e5484d;
+  --nx-s1: .4rem; --nx-s2: .8rem; --nx-s3: 1.2rem; --nx-s4: 1.6rem; --nx-s5: 2.4rem; --nx-s6: 3.2rem;
+  --nx-r-sm: 1.2rem; --nx-r-md: 1.6rem; --nx-r-lg: 2.4rem; --nx-r-pill: 999px;
+  --nx-touch: 4.8rem; /* 48 px */
+  --nx-motion-tap: 120ms; --nx-motion-sheet: 200ms; --nx-motion-screen: 320ms;
+  --nx-shadow-1: 0 .4rem 1.6rem rgba(20, 30, 50, .12);
+  --nx-shadow-2: 0 1.2rem 3.6rem rgba(20, 30, 50, .18);
+  --nx-shadow-3: 0 2.4rem 6rem rgba(10, 16, 28, .28);
+}
+
+/* ---------- foco y táctil ---------- */
+:focus-visible { outline: .3rem solid var(--nx-accent); outline-offset: .2rem; }
+button, .pill, .action, .icon-btn, .btn, .chip, .ag-filter, .ag-chip, .wx-chip,
+.al-tab, .tm-preset, .ed-step, summary { min-height: var(--nx-touch); }
+.icon-btn, .ed-step { min-width: var(--nx-touch); }
+.ed-input, select.ed-input, input.ed-input { min-height: var(--nx-touch); }
+.alarm[role="button"], #weather[role="button"], #agenda[role="button"] { cursor: pointer; border-radius: var(--nx-r-sm); }
+.btn, .pill, .action, .nx-row, .card { transition: transform var(--nx-motion-tap) var(--ease), background-color var(--nx-motion-tap) var(--ease); }
+.btn:active, .action:active, .nx-row:active { transform: scale(.98); }
+
+/* ---------- navegación por intención (dock) ---------- */
+.actions { gap: var(--nx-s2); }
+.actions .action {
+  min-height: 5.6rem; padding: var(--nx-s3) var(--nx-s4);
+  border-radius: var(--nx-r-pill); font-size: 1.9rem; font-weight: 550;
+}
+.actions .action svg { width: 2.6rem; height: 2.6rem; }
+
+/* ---------- listas agrupadas, filas, plegables, segmentados ---------- */
+.nx-section { margin-top: var(--nx-s5); }
+.nx-section:first-child { margin-top: 0; }
+.nx-section-t { margin: 0 0 var(--nx-s2) var(--nx-s3); font-size: 1.7rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.nx-group {
+  list-style: none; margin: 0; padding: 0; overflow: hidden;
+  background: rgba(255, 255, 255, .04); border: 1px solid var(--nx-border); border-radius: var(--nx-r-lg);
+}
+.nx-group > li + li { border-top: 1px solid var(--nx-border); }
+.nx-row {
+  width: 100%; display: flex; align-items: center; gap: var(--nx-s4);
+  min-height: 6.4rem; padding: var(--nx-s3) var(--nx-s5);
+  background: none; border: 0; text-align: left; color: var(--text);
+}
+.nx-row-ic { flex: none; width: 4rem; height: 4rem; border-radius: var(--nx-r-sm); display: grid; place-items: center; background: rgba(255, 255, 255, .07); color: var(--sun); }
+.nx-row-ic svg { width: 2.4rem; height: 2.4rem; }
+.nx-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .2rem; }
+.nx-row-t { font-size: 2.2rem; font-weight: 550; }
+.nx-row-s { font-size: 1.8rem; color: var(--muted); }
+.nx-badge { flex: none; min-width: 3.2rem; padding: .2rem .9rem; border-radius: var(--nx-r-pill); background: var(--nx-accent); color: #fff; font-size: 1.7rem; font-weight: 650; text-align: center; }
+.nx-chev { flex: none; font-size: 2.6rem; color: var(--faint); }
+.nx-row-wrap { padding: var(--nx-s3) var(--nx-s5); }
+.nx-fold { margin-top: var(--nx-s5); }
+.nx-fold > summary {
+  display: flex; align-items: center; cursor: pointer; list-style: none;
+  margin: 0 0 var(--nx-s2) var(--nx-s3); font-size: 1.7rem; font-weight: 600;
+  color: var(--muted); text-transform: uppercase; letter-spacing: .06em;
+}
+.nx-fold > summary::-webkit-details-marker { display: none; }
+.nx-fold > summary::after { content: "›"; margin-left: auto; font-size: 2.4rem; transition: transform var(--nx-motion-sheet) var(--ease); }
+.nx-fold[open] > summary::after { transform: rotate(90deg); }
+.nx-seg, .seg, .al-tabs, .ag-filters {
+  display: inline-flex; gap: .4rem; padding: .4rem;
+  background: rgba(255, 255, 255, .06); border: 1px solid var(--nx-border); border-radius: var(--nx-r-pill);
+}
+.nx-seg button, .seg button, .al-tab, .ag-filter {
+  border: 0; border-radius: var(--nx-r-pill); padding: 0 var(--nx-s4);
+  background: transparent; color: var(--muted); font-size: 1.9rem; font-weight: 550;
+}
+.nx-seg button[aria-selected="true"], .seg button[aria-selected="true"],
+.al-tab[aria-pressed="true"], .ag-filter[aria-pressed="true"] {
+  background: var(--text); color: var(--bg); box-shadow: var(--nx-shadow-1);
+}
+
+/* ---------- hojas / modal ---------- */
+.sheet { border-radius: var(--nx-r-lg); animation: nx-sheet var(--nx-motion-sheet) var(--ease) both; }
+@keyframes nx-sheet { from { opacity: 0; transform: translateY(1.2rem); } to { opacity: 1; transform: none; } }
+.sheet-head h2 { font-size: 3rem; font-weight: 600; letter-spacing: -.01em; }
+.sheet-sub { color: var(--muted); }
+
+/* ---------- principal: jerarquía y máximo 3 tarjetas ---------- */
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--nx-s3); width: 100%; }
+.tiles .card { min-width: 0; max-width: none; border-radius: var(--nx-r-lg); padding: var(--nx-s4); }
+.card.more-tiles .card-v { font-size: 2.4rem; }
+.timeline { padding-top: var(--nx-s2); }
+
+/* ---------- pantallas diarias: listas agrupadas ---------- */
+.note-list, .shop-list, .al-list, .ag-list, .menu-list, .vac-list, .tip-list, .notice-list {
+  background: rgba(255, 255, 255, .03); border: 1px solid var(--nx-border);
+  border-radius: var(--nx-r-lg); padding: 0 var(--nx-s4);
+}
+.note-row, .shop-main, .al-row, .ag-row, .menu-row { min-height: 6rem; }
+.ag-chips, .wx-chips { gap: var(--nx-s2); }
+.ag-chip, .wx-chip { border-radius: var(--nx-r-md); min-height: 7.2rem; }
+.wx-hero { padding: var(--nx-s4) 0; }
+.wx-facts { background: rgba(255, 255, 255, .03); border: 1px solid var(--nx-border); border-radius: var(--nx-r-lg); padding: var(--nx-s4) var(--nx-s5); }
+
+/* Energía: resumen primero, detalle en secciones */
+.pw-month { gap: var(--nx-s3); }
+.pw-big { border-radius: var(--nx-r-lg); }
+.pw-h { margin-top: var(--nx-s5); font-size: 1.7rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+
+/* Tele: D-pad grande, volumen siempre visible, apps simples */
+.remote { gap: var(--nx-s5); }
+.dpad .dk { min-width: 7.2rem; min-height: 7.2rem; border-radius: var(--nx-r-lg); font-size: 2.6rem; }
+.dpad .dk.ok { font-weight: 700; }
+.vol { position: sticky; bottom: 0; padding: var(--nx-s3); border-radius: var(--nx-r-lg); background: var(--nx-elevated); }
+.vol button { min-height: 6rem; min-width: 7.2rem; font-size: 2.4rem; }
+.tvapps .tvapp { min-height: 5.6rem; border-radius: var(--nx-r-pill); }
+
+/* Cocina: foco total en el paso actual */
+.cook { padding: var(--nx-s6); }
+.cook-title { font-size: 3.4rem; font-weight: 650; }
+.cook-count { color: var(--muted); font-size: 2rem; }
+.cook-bar { height: 1rem; border-radius: var(--nx-r-pill); overflow: hidden; }
+.cook-step { font-size: 4.2rem; line-height: 1.25; font-weight: 500; }
+.cook-foot .btn { min-height: 6.4rem; padding: 0 var(--nx-s5); font-size: 2.2rem; }
+
+/* Alarmas al sonar: sin competencia visual */
+.ring { animation: none; }
+
+/* ---------- noche: minimalismo, contraste, movimiento reducido ---------- */
+body.night .actions .action, body.night .pill, body.night .card { box-shadow: none; }
+body.night .nx-group, body.night .note-list { background: transparent; }
+body.night .clock { color: #f4f6fb; }
+
+/* ---------- 1.42.1: arreglos vistos en la tablet ---------- */
+/* Cajas grises en hojas largas: en el WebView de la tablet, sombra + esquinas redondeadas
+   en una hoja que se desplaza aclaraba los fondos translúcidos. La hoja va sin sombra. */
+.sheet, body[data-sky="night"] .sheet { box-shadow: none; }
+/* Alarmas: las apagadas llevan la clase «off», que centraba la fila; todas a lo ancho */
+.sheet-wrap .al-row { align-self: stretch; }
+/* Interruptor con su tamaño real (el mínimo táctil de 48 px lo estiraba); el toque sigue siendo grande */
+.switch { min-height: 0; min-width: 0; height: 3.6rem; padding: 0; }
+.switch::before { content: ""; position: absolute; inset: -.6rem -.4rem; }
+/* Píldoras de arriba: ajustadas al texto, con el área de toque ampliada por fuera */
+.pills.top .pill { position: relative; min-height: 0; }
+.pills.top .pill.has-t:not(:first-child) { min-width: 0; }
+.pills.top .pill::after { content: ""; position: absolute; inset: -.8rem 0; }
+/* Energía · Luz: la lista de equipos se ve entera y la nota queda debajo, no encima */
+.note-list.pw-break { max-height: none; overflow: visible; }
+.pw-break + .pw-note { margin-top: 1.4rem; }
+/* Luces y enchufes: las cinco acciones en una sola fila, juntas */
+.sheet-head .sheet-tools.lights-foot { flex-wrap: nowrap; justify-content: flex-start; }
+.lights-foot .btn { flex: 1 1 auto; padding-left: 1.6rem; padding-right: 1.6rem; white-space: nowrap; }
+
+/* ---------- movimiento reducido ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important; scroll-behavior: auto !important;
+  }
+  .fx, .fx2 { display: none; }
+}

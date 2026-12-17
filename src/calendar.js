@@ -8,7 +8,7 @@ import { agendaVersion, bumpAgenda } from "./gcalpush.js";
 
 const TZ = "Europe/Stockholm";
 const DAYS_AHEAD = 14;
-const CACHE_MS = 60 * 1000;
+const CACHE_MS = 5 * 60 * 1000; // 1.42: push/version invalida; respaldo 5 min
 
 const fKey = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: TZ });
 const fTime = new Intl.DateTimeFormat("es-CL", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: TZ });

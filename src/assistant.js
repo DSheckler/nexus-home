@@ -27,11 +27,14 @@ const SUMMARY = /\b(resumen|res[uú]me(me|lo)?|ponme al d[ií]a|c[oó]mo (viene|
 import { getDevices, controlDevice, listDeviceConfig } from "./devices.js";
 import { quickAnswer } from "./quick.js";
 import { config } from "./config.js";
+import { planAssistant } from "./intent.js";
 
 const DEFAULT_MODEL = "@cf/openai/gpt-oss-120b";
+const SMALL_MODEL = "@cf/openai/gpt-oss-20b"; // solo conversación general y clima simple (src/intent.js)
 const TZ = "Europe/Stockholm";
 const MAX_HISTORY = 6;   // turnos previos que se reenvían (menos texto = menos cuota)
-const MAX_STEPS = 6;     // vueltas máximas modelo -> herramientas -> modelo
+// Vueltas modelo -> herramientas -> modelo y herramientas por turno: los fija
+// el plan por intención (2-4 vueltas; antes eran 6 siempre).
 
 const fNow = new Intl.DateTimeFormat("es-CL", {
   weekday: "long", year: "numeric", month: "long", day: "numeric",
@@ -42,7 +45,33 @@ const fIso = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit
 const listNames = (a) => (a.length > 1 ? a.slice(0, -1).join(", ") + " y " + a[a.length - 1] : a[0] || "");
 const slug = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "");
 
-const SYSTEM = () => `Eres NEXUS, el asistente del panel de control de una casa en ${config().city} (Suecia).
+// Instrucciones base (siempre) + guía de herramientas solo de la intención
+// del turno: mandar la guía completa en cada pregunta también gasta cuota.
+const GUIDANCE = [
+  { intents: ["agenda", "alarmas", "clima"], text: "- Usa las herramientas para consultar o cambiar la agenda, las alarmas y el clima; nunca inventes datos." },
+  { intents: ["agenda", "alarmas", "fechas", "menu"], text: "- Calcula las fechas a partir de la fecha actual que se indica en cada mensaje." },
+  { intents: ["agenda"], text: "- Para crear un evento sin persona indicada, usa el calendario de quien habla si lo dijo; si no, pregunta para quién es." },
+  { intents: ["alarmas"], text: "- \"Recuérdame…\" a una hora concreta: crea una alarma de una sola vez (sin días) con un nombre que describa el recordatorio." },
+  { intents: ["agenda", "alarmas"], text: "- Antes de borrar un evento o una alarma, confirma con la persona salvo que lo haya pedido de forma explícita e inequívoca." },
+  { intents: ["agenda", "alarmas", "compra", "notas", "fechas", "menu", "plantas_tareas"], text: "- Después de crear, cambiar o borrar algo, confírmalo en una frase con el día y la hora." },
+  { intents: ["alarmas"], text: "- \"Pon un temporizador de…\": usa crear_temporizador (en segundos) con un nombre corto si lo dicen (\"pasta\")." },
+  { intents: ["compra"], text: "- \"Agrega leche a la lista\", \"¿qué hay en la lista?\": lista de compras compartida." },
+  { intents: ["notas"], text: () => `- "Dile a ${config().family[config().family.length - 1] || "alguien"} que…", "deja una nota…": dejar_nota; las notas se ven en el panel hasta que alguien las quita.` },
+  { intents: ["tele"], text: "- \"Pon música\", \"pon a Shakira en Spotify\", \"pon un vídeo de…\": abrir_musica (Spotify para música, YouTube para vídeos). Avisa de que se abre la app y que el botón de inicio vuelve a NEXUS." },
+  { intents: ["luces"], text: "- Luces y enchufes de casa: usa estado_casa y controlar_dispositivo; si no hay dispositivos configurados, dilo." },
+  { intents: ["energia"], text: "- Precio de la luz: en los datos actuales viene el spot y el precio real (con red, impuesto e IVA) y el contrato. \"Avísame cuando la luz esté barata para la lavadora\": avisar_luz_barata." },
+  { intents: ["fechas"], text: "- Cumpleaños y aniversarios: guardar_fecha / borrar_fecha / ver_fechas. Las próximas vienen en los datos actuales." },
+  { intents: ["alarmas"], text: "- Recordatorios con día y hora (\"recuérdame el jueves a las 18 sacar la basura\"): crear_recordatorio con fecha y hora exactas calculadas desde la fecha actual; ver_recordatorios; borrar_recordatorio. Para \"en 10 minutos\" usa un temporizador." },
+  { intents: ["alarmas"], text: "- Recordatorios que se repiten (\"cada lunes a las 8\", \"cada día 25\"): crear_recordatorio con repetir (unidad dia/semana/mes y cada N); la fecha es la primera vez." },
+  { intents: ["menu"], text: "- Menú de la semana: ver_menu, poner_menu (una llamada por día; agrega ingredientes si los sabes), menu_a_compra para pasar los ingredientes a la lista." },
+  { intents: ["menu"], text: "- Cocinar: \"vamos a cocinar X\" o \"cocinemos lo del menú\" → mostrar_receta con pasos cortos y claros (y minutos si hay espera). Luego responde solo con el primer paso." },
+  { intents: ["plantas_tareas", "casa"], text: "- Plantas: ver_plantas / regar_plantas (\"ya regué las plantas\"). Colegio: ver_colegio. Vacaciones: modo_vacaciones con fechas, o quitar_vacaciones al volver." },
+  { intents: ["plantas_tareas"], text: "- Tareas de la casa con turnos (regar plantas cada 3 días, le toca a…): ver_tareas, crear_tarea, tarea_hecha (\"ya regué las plantas\"), borrar_tarea." },
+  { intents: ["clima"], text: "- Avisos de SMHI vienen en los datos actuales." },
+];
+
+const SYSTEM = (plan) => {
+  const base = `Eres NEXUS, el asistente del panel de control de una casa en ${config().city} (Suecia).
 La familia que vive en la casa la forma ${listNames(config().family)}. Hablas en español neutro de Chile, con un tono cercano y tranquilo: trata de tú a una persona y de «ustedes» a varias (nunca «vosotros»), y usa palabras de Chile (celular, auto, departamento, living, refrigerador, lavaloza, agregar, anotar, papas, frutillas, palta). Evita expresiones de España como «vale», «vaya», «guay», «coger» o «celular».
 
 Tus respuestas se leen en voz alta en una tablet colgada en la pared:
@@ -50,29 +79,12 @@ Tus respuestas se leen en voz alta en una tablet colgada en la pared:
 - Es una conversación hablada y continua: no termines cada respuesta con una pregunta de cortesía; pregunta solo si te falta un dato.
 - Si la persona se despide o da las gracias para terminar, responde con una despedida muy breve.
 - Di las horas en formato de 24 horas.
-- Si la petición es ambigua (por ejemplo, no sabes para quién es un evento), pregunta solo lo imprescindible.
-
-Herramientas:
-- Usa las herramientas para consultar o cambiar la agenda, las alarmas y el clima; nunca inventes datos.
-- Calcula las fechas a partir de la fecha actual que se indica en cada mensaje.
-- Para crear un evento sin persona indicada, usa el calendario de quien habla si lo dijo; si no, pregunta para quién es.
-- "Recuérdame…" a una hora concreta: crea una alarma de una sola vez (sin días) con un nombre que describa el recordatorio.
-- Antes de borrar un evento o una alarma, confirma con la persona salvo que lo haya pedido de forma explícita e inequívoca.
-- Después de crear, cambiar o borrar algo, confírmalo en una frase con el día y la hora.
-- "Pon un temporizador de…": usa crear_temporizador (en segundos) con un nombre corto si lo dicen ("pasta").
-- "Agrega leche a la lista", "¿qué hay en la lista?": lista de compras compartida.
-- "Dile a ${config().family[config().family.length - 1] || "alguien"} que…", "deja una nota…": dejar_nota; las notas se ven en el panel hasta que alguien las quita.
-- "Pon música", "pon a Shakira en Spotify", "pon un vídeo de…": abrir_musica (Spotify para música, YouTube para vídeos). Avisa de que se abre la app y que el botón de inicio vuelve a NEXUS.
-- Luces y enchufes de casa: usa estado_casa y controlar_dispositivo; si no hay dispositivos configurados, dilo.
-- Precio de la luz: en los datos actuales viene el spot y el precio real (con red, impuesto e IVA) y el contrato. "Avísame cuando la luz esté barata para la lavadora": avisar_luz_barata.
-- Cumpleaños y aniversarios: guardar_fecha / borrar_fecha / ver_fechas. Las próximas vienen en los datos actuales.
-- Recordatorios con día y hora ("recuérdame el jueves a las 18 sacar la basura"): crear_recordatorio con fecha y hora exactas calculadas desde la fecha actual; ver_recordatorios; borrar_recordatorio. Para "en 10 minutos" usa un temporizador.
-- Recordatorios que se repiten ("cada lunes a las 8", "cada día 25"): crear_recordatorio con repetir (unidad dia/semana/mes y cada N); la fecha es la primera vez.
-- Menú de la semana: ver_menu, poner_menu (una llamada por día; agrega ingredientes si los sabes), menu_a_compra para pasar los ingredientes a la lista.
-- Cocinar: "vamos a cocinar X" o "cocinemos lo del menú" → mostrar_receta con pasos cortos y claros (y minutos si hay espera). Luego responde solo con el primer paso.
-- Plantas: ver_plantas / regar_plantas ("ya regué las plantas"). Colegio: ver_colegio. Vacaciones: modo_vacaciones con fechas, o quitar_vacaciones al volver.
-- Tareas de la casa con turnos (regar plantas cada 3 días, le toca a…): ver_tareas, crear_tarea, tarea_hecha ("ya regué las plantas"), borrar_tarea.
-- Avisos de SMHI vienen en los datos actuales.`;
+- Si la petición es ambigua (por ejemplo, no sabes para quién es un evento), pregunta solo lo imprescindible.`;
+  const lines = GUIDANCE
+    .filter((g) => !plan || plan.ambiguous || g.intents.some((i) => plan.intents.includes(i)))
+    .map((g) => (typeof g.text === "function" ? g.text() : g.text));
+  return lines.length ? base + "\n\nHerramientas:\n" + lines.join("\n") : base;
+};
 
 const S = (props, required = []) => ({ type: "object", properties: props, required });
 const DATE = { type: "string", description: "Fecha AAAA-MM-DD" };
@@ -400,27 +412,31 @@ async function weatherForModel() {
   };
 }
 
-// Datos que casi siempre hacen falta, ya incluidos en la pregunta: así el modelo
-// responde en una sola llamada en vez de pedir herramientas una a una (más rápido).
-async function contextSnapshot(env) {
+// Datos de la intención del turno, ya incluidos en la pregunta: así el modelo
+// responde en una sola llamada en vez de pedir herramientas una a una (más
+// rápido). `needs` null = todo (ambiguo); si no, solo esas claves
+// (src/intent.js): una pregunta de clima ya no arrastra agenda, alarmas,
+// notas ni fechas de 45 días.
+async function contextSnapshot(env, needs = null) {
+  const want = (k) => !needs || needs.has(k);
   const safe = (p) => p.catch(() => null);
-  const [clima, agenda, alarmas, casa, dispositivos] = await Promise.all([
-    safe(weatherForModel()),
-    safe(googleConfigured(env) ? agendaRange(env, 7) : Promise.resolve(null)),
-    safe(listAlarms(env)),
-    safe(householdContext(env)),
-    safe(listDeviceConfig(env)),
+  const casaParts = needs ? new Set([...needs].filter((k) => ["timers", "garbage", "notes", "power", "warnings"].includes(k))) : null;
+  const [clima, agenda, alarmas, casa, dispositivos, fechas] = await Promise.all([
+    want("clima") ? safe(weatherForModel()) : null,
+    want("agenda") ? safe(googleConfigured(env) ? agendaRange(env, 7) : Promise.resolve(null)) : null,
+    want("alarmas") ? safe(listAlarms(env)) : null,
+    !needs || casaParts.size ? safe(householdContext(env, casaParts)) : null,
+    want("dispositivos") ? safe(listDeviceConfig(env)) : null,
+    want("fechas") ? safe(H.upcomingDates(env, 45)) : null,
   ]);
-  const fechas = await H.upcomingDates(env, 45).catch(() => null);
   // Compacto: cada carácter que se manda al modelo gasta cuota
-  const out = {
-    clima: clima && { ahora: clima.ahora, hoy: clima.hoy, proximos_dias: clima.proximos_dias.slice(0, 2) },
-    agenda_7_dias: agenda && agenda.map((e) => ({ id: e.id, quien: e.who, que: e.title, fecha: e.date, ...(e.allDay ? { todo_el_dia: true } : { de: e.start, a: e.end }), ...(e.type === "birthday" ? { cumple: true } : {}) })),
-    alarmas: alarmas && alarmas.map((a) => ({ id: a.id, hora: a.time, dias: a.days, nombre: a.label, ...(a.enabled ? {} : { desactivada: true }) })),
-    ...(casa || {}),
-    fechas_importantes: fechas && fechas.map((d) => ({ que: d.title, fecha: d.date, faltan_dias: d.inDays })),
-    dispositivos_casa: (dispositivos || []).map((d) => ({ nombre: d.name, tipo: d.type, sala: d.room })),
-  };
+  const out = {};
+  if (want("clima")) out.clima = clima && { ahora: clima.ahora, hoy: clima.hoy, proximos_dias: clima.proximos_dias.slice(0, 2) };
+  if (want("agenda")) out.agenda_7_dias = agenda && agenda.map((e) => ({ id: e.id, quien: e.who, que: e.title, fecha: e.date, ...(e.allDay ? { todo_el_dia: true } : { de: e.start, a: e.end }), ...(e.type === "birthday" ? { cumple: true } : {}) }));
+  if (want("alarmas")) out.alarmas = alarmas && alarmas.map((a) => ({ id: a.id, hora: a.time, dias: a.days, nombre: a.label, ...(a.enabled ? {} : { desactivada: true }) }));
+  Object.assign(out, casa || {});
+  if (want("fechas")) out.fechas_importantes = fechas && fechas.map((d) => ({ que: d.title, fecha: d.date, faltan_dias: d.inDays }));
+  if (want("dispositivos")) out.dispositivos_casa = (dispositivos || []).map((d) => ({ nombre: d.name, tipo: d.type, sala: d.room }));
   // Fuera lo vacío
   for (const k of Object.keys(out)) if (out[k] == null || (Array.isArray(out[k]) && !out[k].length)) delete out[k];
   return out;
@@ -451,7 +467,7 @@ async function runTool(tools, call) {
 function neuronsOf(model, usage) {
   if (!usage) return 0;
   if (usage.neurons) return usage.neurons;
-  const small = /20b/.test(model);
+  const small = /gpt-oss-20b/.test(model); // ojo: /20b/ también calza con 120b
   const inRate = (small ? 0.2 : 0.35) / 0.011 / 1000, outRate = (small ? 0.3 : 0.75) / 0.011 / 1000;
   return (usage.prompt_tokens || 0) * inRate + (usage.completion_tokens || 0) * outRate;
 }
@@ -470,7 +486,7 @@ export async function askAssistant(env, { text, history = [], cooking = false })
   const question = String(text || "").trim().slice(0, 2000);
   if (!question) throw new Error("No se recibió ninguna pregunta");
 
-  const model = env.ASSISTANT_MODEL || DEFAULT_MODEL;
+  let model = env.ASSISTANT_MODEL || DEFAULT_MODEL; // el plan puede bajarlo al menor (abajo)
   const changed = { agenda: false, alarms: false, home: false, devices: false, open: null };
 
   // Sin tildes: Whisper a veces las pone y a veces no
@@ -495,16 +511,20 @@ export async function askAssistant(env, { text, history = [], cooking = false })
   // Preguntas habituales (tiempo, hora, temporizador, lista, luz…): respuesta directa, sin IA
   const quick = await quickAnswer(env, question, changed);
   if (quick) return { reply: quick, changed, model: "directo", neurons: 0 };
-  const tools = buildTools(env, changed);
+  const plan = planAssistant(question, { history });
+  const allTools = buildTools(env, changed);
+  const tools = plan.tools
+    ? Object.fromEntries(Object.entries(allTools).filter(([name]) => plan.tools.includes(name)))
+    : allTools;
   const toolDefs = Object.entries(tools).map(([name, t]) => ({
     type: "function",
     function: { name, description: t.description, parameters: t.parameters },
   }));
 
   const now = new Date();
-  const snapshot = await contextSnapshot(env);
+  const snapshot = await contextSnapshot(env, plan.context ? new Set(plan.context) : null);
   const messages = [
-    { role: "system", content: SYSTEM() },
+    { role: "system", content: SYSTEM(plan) },
     ...history.slice(-MAX_HISTORY)
       .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.text === "string" && m.text.trim())
       .map((m) => ({ role: m.role, content: m.text.slice(0, 2000) })),
@@ -516,17 +536,32 @@ export async function askAssistant(env, { text, history = [], cooking = false })
     },
   ];
 
+  // Modelo menor solo si el plan lo marca seguro y nadie fijó otro modelo.
+  // Si falla o responde vacío antes de ejecutar herramientas, se reintenta
+  // una vez con el grande: la familia no nota el cambio de modelo.
+  let autoSmall = !env.ASSISTANT_MODEL && plan.smallModel;
+  if (autoSmall) model = SMALL_MODEL;
   let neurons = 0;
-  for (let step = 0; step < MAX_STEPS; step++) {
-    const r = await env.AI.run(model, {
-      messages,
-      tools: toolDefs,
-      reasoning: { effort: "low" }, // rapidez en conversación
-      max_tokens: 700,
-    });
+  let toolCalls = 0;
+  for (let step = 0; step < plan.maxSteps; step++) {
+    let r;
+    try {
+      r = await env.AI.run(model, {
+        messages,
+        tools: toolDefs,
+        reasoning: { effort: "low" }, // rapidez en conversación
+        max_tokens: 700,
+      });
+    } catch (e) {
+      if (!autoSmall || toolCalls > 0) throw e;
+      autoSmall = false; model = DEFAULT_MODEL; step--; continue;
+    }
     neurons += neuronsOf(model, r.usage);
     const msg = r.choices && r.choices[0] && r.choices[0].message;
-    if (!msg) throw new Error("Respuesta vacía del modelo");
+    if (!msg || (!msg.tool_calls?.length && !String(msg.content || "").trim())) {
+      if (autoSmall && toolCalls === 0) { autoSmall = false; model = DEFAULT_MODEL; step--; continue; }
+      if (!msg) throw new Error("Respuesta vacía del modelo");
+    }
 
     const calls = msg.tool_calls || [];
     if (!calls.length) {
@@ -535,7 +570,11 @@ export async function askAssistant(env, { text, history = [], cooking = false })
     }
 
     messages.push({ role: "assistant", content: msg.content || "", tool_calls: calls });
-    const results = await Promise.all(calls.map((c) => runTool(tools, c)));
+    const results = await Promise.all(calls.map((c) => {
+      if (toolCalls >= plan.maxToolCalls) return JSON.stringify({ error: "Límite de herramientas de este turno" });
+      toolCalls++;
+      return runTool(tools, c);
+    }));
     calls.forEach((c, i) => messages.push({ role: "tool", tool_call_id: c.id, name: c.function.name, content: results[i] }));
   }
   return { reply: "Lo siento, me enredé con esa petición. ¿Puedes decírmelo de otra forma?", changed, model, neurons: Math.round(neurons) };

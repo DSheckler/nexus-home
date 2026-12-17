@@ -16,11 +16,11 @@
   let enabled = true;
   let paused = false;
   let pausedUntil = 0;
-  let busy = 0;              // fragmentos en análisis (hasta 2 a la vez: no se pierde "Oye NEXUS" por un ruido previo)
-  const MAX_PARALLEL = 2;
+  let busy = 0;              // fragmentos en análisis (1 a la vez "Oye NEXUS" por un ruido previo)
+  const MAX_PARALLEL = 1; // 1.42: un fragmento a la vez, como la puerta del servidor
   // Tope de fragmentos enviados: si hay ruido constante (tele, música, obras)
   // no se gasta la cuota del día en analizarlo.
-  const WINDOW_MS = 10 * 60 * 1000, MAX_PER_WINDOW = 20;
+  const WINDOW_MS = 10 * 60 * 1000, MAX_PER_WINDOW = 15;
   let sent = [];
 
   const $ = (id) => document.getElementById(id);

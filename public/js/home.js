@@ -3,7 +3,7 @@
 (function () {
   "use strict";
 
-  const REFRESH_MS = 30 * 1000; // copia de seguridad: lo normal es que los cambios lleguen al momento por la conexión en vivo
+  // Polling de respaldo según WebSocket/visibilidad: tabletcore.js (3 min con vivo, 30 s sin él)
   const LIVE_TRUST_MS = 90 * 1000; // tras un aviso en vivo, se fía de él (KV puede tardar en ponerse al día)
   const liveAt = { shopping: 0, notes: 0 };
   let knownNotes = null;      // ids de notas ya vistas (para sonar solo con las nuevas)
@@ -19,10 +19,15 @@
   const kr = (v) => v.toFixed(2).replace(".", ",");
 
   // ---------- datos ----------
+  let slowAt = 0;
   async function refresh() {
     try {
       const prev = data;
-      data = await N.api("/api/home");
+      // 1.42: core frecuente; slow (externos/powerMonth) solo al partir y cada 10 min.
+      const needSlow = !prev || Date.now() - slowAt > 10 * 60 * 1000;
+      const fresh = await N.api(needSlow ? "/api/home" : "/api/home?part=core");
+      data = prev && !needSlow ? { ...prev, ...fresh } : fresh;
+      if (needSlow) slowAt = Date.now();
       data.skew = Date.now() - data.now;
       // Lo recibido en vivo hace poco manda sobre la lectura de KV (que puede ir algo atrasada)
       for (const k of ["shopping", "notes"]) if (prev && Date.now() - liveAt[k] < LIVE_TRUST_MS) data[k] = prev[k];
@@ -126,20 +131,26 @@
   // temporizadores, cumpleaños, basura); debajo siempre las mismas tres tarjetas (Notas, Compra, Luz).
   // Solo se redibuja si algo ha cambiado: en la tablet, rehacer todo cada 30 s se nota.
   let lastKey = "";
+  // Firma del detalle secundario (aurora/polen/UV/aire/consejos): va tras «+N», no en la principal
+  function secondaryKey() {
+    const h = hourNow(), a = data.aurora, air = data.air;
+    return JSON.stringify([
+      a && (h >= 16 || h < 3) ? [a.chance, a.when] : null,
+      air && h >= 6 && h < 21 ? [(air.pollen || []).filter((x) => x.level === "alto").map((x) => x.name), air.uvMax >= 6 && h < 17 ? air.uvMax : 0, air.aqi > 60 ? air.aqiText : ""] : null,
+      (data.season || []).map((n) => [n.kind, n.inDays, n.label || n.text]),
+    ]);
+  }
   function renderKey() {
     const ai = data.ai && data.ai.used >= data.ai.free * 0.7 ? [data.ai.used >= data.ai.free, Math.round(100 - data.ai.used / data.ai.free * 100)] : 0;
-    const p = data.power;
-    return JSON.stringify([
-      media && [media.title, media.artist, media.playing, media.artKey, media.tint || ""],
-      data.warnings, ai, (data.timers || []).map((t) => [t.id, t.label, t.endsAt]),
-      data.notes, (data.notes || []).map((n) => plays[n.id] || 0), playing && playing.id,
-      data.dates, p && [p.now.h, p.now.sek, p.real && p.real.now, p.cheapestRest && p.cheapestRest.h, p.avg],
-      data.shopping, (data.garbage || [])[0], new Date().toDateString(),
-      data.powerMonth && data.powerMonth.current && [data.powerMonth.current.kr, data.powerMonth.current.why],
-      data.reminders, data.chores, data.power && data.power.hourlyContract,
-      data.plants, data.menu, data.aurora && [data.aurora.chance, data.aurora.when], data.air, data.season,
-      data.settings && data.settings.vacation, data.abroad, hourNow(), data.presence, data.errands, N.briefingSlot && (N.briefingSlot() || {}).kind,
-    ]);
+    const L = window.NexusLights;
+    return window.NexusTablet.homeKey(data, {
+      media: media && [media.title, media.artist, media.playing, media.artKey, media.tint || ""],
+      briefing: N.briefingSlot && (N.briefingSlot() || {}).kind || null,
+      hour: hourNow(), day: new Date().toDateString(), ai,
+      plays: (data.notes || []).map((n) => plays[n.id] || 0), playing: playing && playing.id,
+      secondary: secondaryKey(),
+      lights: L && L.available() && L.list().length ? [L.list().length, L.onCount()] : null,
+    });
   }
 
   // Aurora visible ahora (aviso NOAA con cielo despejado, ±3 h de la mejor hora): fondo animado
@@ -205,7 +216,8 @@
     }
     const ex = extraPills();
     chips.push(...ex.action);
-    top.push(...ex.info);
+    // Detalle secundario (aurora, polen/UV/aire, consejos) fuera de la principal: un solo «+N»
+    if (ex.info.length) chips.push(chip("more-info", "info", "+" + ex.info.length + " avisos", () => openNotices(ex.info)));
     // Quién está en casa (solo si algún celular avisa)
     const pres = data.presence || {};
     const known = Object.keys(pres);
@@ -227,16 +239,32 @@
       chips.push(chip("garbage" + (g.inDays <= 1 ? " soon" : ""), "recycle", `Basura ${day}: ${g.type}`, null));
     }
 
-    // ---- tres tarjetas fijas ----
-    const tiles = [notesTile(), shopTile(), data.power ? powerCard(data.power) : emptyTile("bolt", "Luz ahora", "Sin datos del precio"), plantsTile()].filter(Boolean);
+    // ---- máximo 3 tarjetas; el resto en «+N» (lo urgente, p. ej. plantas, entra primero) ----
+    const plants = plantsTile();
+    const defs = [
+      { id: "notas", label: "Notas", el: notesTile(), open: openNotes },
+      { id: "compras", label: "Compras", el: shopTile(), open: openList },
+      { id: "luz", label: "Luz", el: data.power ? powerCard(data.power) : emptyTile("bolt", "Luz ahora", "Sin datos del precio"), open: openPower },
+      plants ? { id: "plantas", label: "Plantas", urgent: (data.plants || []).some((x) => x.pending), el: plants, open: openPlants } : null,
+    ].filter(Boolean);
+    const pick = window.NexusTablet.pickTiles(defs, 3);
+    const tiles = pick.shown.map((d) => d.el);
+    if (pick.overflow.length) {
+      const names = pick.overflow.map((d) => d.label).join(", ");
+      tiles.push(card("more-tiles", "+" + pick.overflow.length, N.h("span", { class: "card-b" },
+        N.h("span", { class: "card-v" }, names), N.h("span", { class: "card-s" }, "Toca para abrir")), () => {
+        if (pick.overflow.length === 1) return pick.overflow[0].open();
+        openSheet("Más en Hoy", N.h("ul", { class: "nx-group" }, ...pick.overflow.map((d) =>
+          N.h("li", {}, N.h("button", { class: "nx-row", type: "button", onclick: () => d.open() }, d.label)))));
+      }, "info"));
+    }
 
     $("pills").replaceChildren(...chips);
     $("pillsTop").replaceChildren(...top);
     $("aiState").replaceChildren(...(aiPill ? [aiPill] : []));
-    box.replaceChildren(N.h("div", { class: "tiles" + (tiles.length === 4 ? " four" : "") }, ...tiles));
+    box.replaceChildren(N.h("div", { class: "tiles" }, ...tiles));
     renderAbroad();
-    fitChips();
-    fitLayout();
+    scheduleFit();
     startTick();
     refreshNotesSheet();
   }
@@ -360,6 +388,9 @@
       tb.style.setProperty("--clock-size", size + "rem");
     }
   }
+
+  // fitChips/fitLayout solo en resize, fuentes o cambio estructural, agrupados en un frame
+  const scheduleFit = window.NexusTablet.rafBatch(() => { fitChips(); fitLayout(); });
 
   // ---------- temporizadores ----------
   function startTick() {
@@ -495,21 +526,8 @@
   }
 
   // ---------- invitados: enlace temporal con QR ----------
-  // Lo que se carga después (js/qrcode.js) pide la misma versión que el resto del panel: el
-  // servidor la deja en <meta name="nexus-assets"> al servir el HTML (src/assets.js)
-  function assetUrl(path) {
-    const m = document.querySelector('meta[name="nexus-assets"]'), v = m && m.content;
-    return v ? path + "?v=" + encodeURIComponent(v) : path;
-  }
-  function loadQr() {
-    if (window.qrcode) return Promise.resolve();
-    return new Promise((ok, fail) => { const s = document.createElement("script"); s.src = assetUrl("js/qrcode.js"); s.onload = ok; s.onerror = fail; document.head.append(s); });
-  }
-  function guestButton() {
-    return N.h("div", { class: "guest-box" },
-      N.h("span", { class: "note-meta" }, "¿Visita en casa? Pueden usar la lista de compras y dejar notas desde su celular, sin ver nada más."),
-      N.h("button", { class: "btn", type: "button", onclick: goFrom(openHouse, () => openGuest()) }, "Invitar con un QR"));
-  }
+  // Lo que se carga después pide la misma versión que el resto del panel (tabletcore.js)
+  function loadQr() { return window.NexusLazy.load("qrcode"); }
   async function openGuest(hours = 24) {
     openSheet("Invitado", N.h("p", { class: "sheet-sub" }, "Creando el enlace…"));
     try {
@@ -696,11 +714,17 @@
     const box = $("abroad");
     if (!box) return;
     const list = (data && data.abroad) || [];
+    const key = list.map((x) => x.name + "|" + x.tz).join(",");
+    if (box.dataset.k === key && box.childElementCount === list.length) {
+      [...box.children].forEach((b, i) => { const t = b.querySelector(".abroad-t"); if (t) t.textContent = timeIn(list[i].tz); });
+      return;
+    }
+    box.dataset.k = key;
     box.replaceChildren(...list.map((x) => N.h("button", { class: "abroad", type: "button", onclick: () => {
       const h = hourIn(x.tz), here = hourNow();
       const good = h >= 9 && h < 22 && here >= 8 && here < 22;
       N.toast(`En ${x.name} son las ${timeIn(x.tz)}. ` + (good ? "Buen momento para llamar." : h < 9 || h >= 22 ? "Allí es tarde o muy temprano: mejor más tarde." : "Aquí ya es tarde."));
-    } }, N.h("span", { class: "abroad-n" }, x.name), " ", timeIn(x.tz))));
+    } }, N.h("span", { class: "abroad-n" }, x.name), " ", N.h("span", { class: "abroad-t" }, timeIn(x.tz)))));
   }
   async function openAbroad() {
     const list = [...((data && data.abroad) || [])];
@@ -763,18 +787,24 @@
   function houseExtras() {
     return N.h("div", { class: "house-extras" },
       N.h("button", { class: "btn ghost", type: "button", onclick: goFrom(openHouse, openPlants) }, "Plantas"),
-      N.h("button", { class: "btn ghost", type: "button", onclick: goFrom(openHouse, openAbroad) }, "Familia lejos"),
-      N.h("button", { class: "btn ghost", type: "button", onclick: goFrom(openHouse, openVacation) }, "Vacaciones"),
-      window.NexusLights && window.NexusLights.available() ? N.h("button", { class: "btn ghost", type: "button", onclick: () => window.NexusLights.open() }, "Luces") : null,
-      sensorButton());
+      N.h("button", { class: "btn ghost", type: "button", onclick: goFrom(openHouse, openPresence) }, "Quién está en casa"),
+      N.h("button", { class: "btn ghost", type: "button", onclick: goFrom(openHouse, openTv) }, "Apps en TV"));
   }
-  // Sensor de presencia (cámara): solo en la app de la tablet
+  async function openTv() {
+    try { (await window.NexusLazy.load("tv")).open(); }
+    catch (e) { N.toast(e.message); }
+  }
+  // Sensor de presencia (cámara): solo en la app de la tablet. El módulo se carga diferido
+  // (admin); si estaba activado, app.js lo precarga en reposo para que siga funcionando.
   function sensorButton() {
-    const S = window.NexusSensor;
-    if (!S || !S.available()) return null;
-    const label = () => "Sensor de presencia: " + (S.enabled() ? "activado" : "apagado");
+    if (!(window.NexusAndroid && window.NexusAndroid.setBrightness)) return null;
+    const enabled = () => window.NexusSensor ? window.NexusSensor.enabled()
+      : (() => { try { return localStorage.getItem("nexus.sensor") !== "off"; } catch { return true; } })();
+    const label = () => "Sensor de presencia: " + (enabled() ? "activado" : "apagado");
     const b = N.h("button", { class: "btn ghost", type: "button", title: "La cámara frontal detecta si alguien se acerca (de noche sube un poco el brillo; de día atenúa la pantalla si no hay nadie). Las imágenes no salen de la tablet." }, label());
-    b.addEventListener("click", () => {
+    b.addEventListener("click", async () => {
+      const S = window.NexusSensor || await window.NexusLazy.load("sensor").catch(() => null);
+      if (!S) return N.toast("No se pudo cargar el sensor");
       S.setEnabled(!S.enabled());
       b.textContent = label();
       N.toast(S.enabled() ? "Sensor activado: la imagen se analiza en la tablet y no se guarda" : "Sensor apagado: la cámara queda libre");
@@ -786,15 +816,17 @@
   let sheet = null;
   // Navegación entre hojas: si se abre una hoja desde otra (p. ej. Colegio desde Casa), lleva
   // un botón «Volver». backTo se pone justo antes de abrir; la hoja lo conserva aunque se redibuje.
-  let backTo = null, sheetBack = null, sheetTitle = null;
+  let backTo = null, sheetBack = null, sheetTitle = null, sheetReturnFocus = null;
   const goFrom = (back, open) => () => { backTo = back; open(); };
   function openSheet(title, ...children) {
     if (backTo) { sheetBack = backTo; backTo = null; sheetTitle = title; }
     else if (title !== sheetTitle) { sheetBack = null; sheetTitle = title; }
+    const isNew = !sheet || title !== sheetTitle;
+    if (!sheet && document.activeElement) sheetReturnFocus = document.activeElement;
     if (sheet) sheet.remove();
     const back = sheetBack;
     sheet = N.h("div", { class: "sheet-wrap", onclick: (e) => { if (e.target === sheet) closeSheet(); } },
-      N.h("div", { class: "sheet" },
+      N.h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title, tabindex: "-1" },
         N.h("header", { class: "sheet-head" },
           back ? N.h("button", { class: "btn ghost back", type: "button", onclick: () => { sheetBack = null; sheetTitle = null; back(); } }, "‹ Volver") : null,
           N.h("h2", {}, title),
@@ -803,8 +835,14 @@
           ...children.filter((c) => c && c.classList && c.classList.contains("sheet-tools"))),
         ...children.filter((c) => !(c && c.classList && c.classList.contains("sheet-tools")))));
     document.body.append(sheet);
+    if (isNew) sheet.firstChild.focus({ preventScroll: true });
   }
-  function closeSheet() { if (sheet) sheet.remove(); sheet = null; sheetBack = null; sheetTitle = null; }
+  function closeSheet() {
+    if (sheet) sheet.remove();
+    sheet = null; sheetBack = null; sheetTitle = null;
+    if (sheetReturnFocus && sheetReturnFocus.isConnected) sheetReturnFocus.focus({ preventScroll: true });
+    sheetReturnFocus = null;
+  }
 
   // Lista de compras
   function openList() {
@@ -967,19 +1005,19 @@
       } }, "Quitar")));
     // Dónde se va la luz: equipos de la casa + lo medido por los Shelly
     const c0 = pm && pm.current;
-    body.push(N.h("h3", { class: "pw-h" }, "Equipos de la casa"));
+    const eqSection = [];
     if (c0 && c0.breakdown) {
-      body.push(N.h("ul", { class: "note-list short pw-break" }, ...c0.breakdown.map((r) => N.h("li", { class: "note-row" },
+      eqSection.push(N.h("ul", { class: "note-list short pw-break nx-group" }, ...c0.breakdown.map((r) => N.h("li", { class: "note-row" },
         N.h("span", { class: "note-main" }, N.h("span", { class: "note-text" }, r.name),
           N.h("span", { class: "note-meta" }, r.measured
             ? `Medido: hoy ${kr(r.measured.today)} kWh · este mes ${kr(r.measured.month)} kWh (${kr(r.measured.monthKr)} kr) · ${r.share} %`
             : `${kr(r.kwhDay)} kWh al día · ${r.kwhMonth} kWh al mes · ${r.share} %`)),
         N.h("span", { class: "pw-kr" }, "~" + kr0(r.kr) + " kr")))));
-      if (c0.billPerDay) body.push(N.h("p", { class: "pw-note" }, `La última factura da ${kr(c0.billPerDay)} kWh al día; la lista suma ${kr(c0.breakdown.reduce((t, r) => t + r.kwhDay, 0))}. Si la diferencia es grande, falta algún equipo o hay que ajustar horas.`));
-    } else body.push(N.h("p", { class: "pw-note" }, "Anota los equipos que están siempre encendidos o que usan a diario (refrigerador, router, computador, tele…) y el mes se calcula con ellos y con lo que miden los Shelly."));
-    body.push(N.h("button", { class: "btn ghost", type: "button", onclick: openAppliances }, c0 && c0.breakdown ? "Editar equipos" : "Agregar equipos"));
-    body.push(N.h("h3", { class: "pw-h" }, "Meses con factura"));
-    body.push(rows.length ? N.h("ul", { class: "note-list short" }, ...rows) : N.h("p", { class: "pw-note" }, "Aún no hay ninguno. Cuando llegue la factura, anota los kWh del mes: el cálculo queda exacto y la estimación de los meses siguientes mejora."));
+      if (c0.billPerDay) eqSection.push(N.h("p", { class: "pw-note" }, `La última factura da ${kr(c0.billPerDay)} kWh al día; la lista suma ${kr(c0.breakdown.reduce((t, r) => t + r.kwhDay, 0))}. Si la diferencia es grande, falta algún equipo o hay que ajustar horas.`));
+    } else eqSection.push(N.h("p", { class: "pw-note" }, "Anota los equipos que están siempre encendidos o que usan a diario (refrigerador, router, computador, tele…) y el mes se calcula con ellos y con lo que miden los Shelly."));
+    eqSection.push(N.h("button", { class: "btn ghost", type: "button", onclick: openAppliances }, c0 && c0.breakdown ? "Editar equipos" : "Agregar equipos"));
+    body.push(N.h("details", { class: "nx-fold", open: true }, N.h("summary", {}, "Equipos de la casa"), ...eqSection));
+    const billSection = [rows.length ? N.h("ul", { class: "note-list short nx-group" }, ...rows) : N.h("p", { class: "pw-note" }, "Aún no hay ninguno. Cuando llegue la factura, anota los kWh del mes: el cálculo queda exacto y la estimación de los meses siguientes mejora.")];
 
     // Anotar los kWh de un mes ya terminado (los últimos 3)
     const months = [];
@@ -998,8 +1036,9 @@
         N.toast("Consumo guardado");
       } catch (err) { N.toast(err.message); }
     });
-    body.push(form);
-    openSheet("Luz", ...body);
+    billSection.push(form);
+    body.push(N.h("details", { class: "nx-fold" }, N.h("summary", {}, "Meses con factura"), ...billSection));
+    openSheet("Energía · Luz", ...body);
     sheet.dataset.kind = "power";
   }
 
@@ -1019,8 +1058,8 @@
     N.toast(app === "spotify" ? "Spotify no está disponible en este dispositivo" : "YouTube no está disponible en este dispositivo");
   }
   function openMusic() {
-    openSheet("Música y vídeo",
-      N.h("p", { class: "sheet-sub" }, "Se abre la app; el botón de inicio de la tablet vuelve a NEXUS. También por voz: «Oye NEXUS, pon música relajante en Spotify»."),
+    openSheet("Música en tablet",
+      N.h("p", { class: "sheet-sub" }, "Spotify y YouTube en esta tablet (para la tele: Casa → Apps en TV). El botón de inicio vuelve a NEXUS. También por voz: «Oye NEXUS, pon música relajante en Spotify»."),
       N.h("div", { class: "media-grid" },
         N.h("button", { class: "media spotify", type: "button", onclick: () => openApp("spotify") }, N.h("span", { class: "media-n" }, "Spotify"), N.h("span", { class: "media-s" }, "Música y podcasts")),
         N.h("button", { class: "media youtube", type: "button", onclick: () => openApp("youtube") }, N.h("span", { class: "media-n" }, "YouTube"), N.h("span", { class: "media-s" }, "Vídeos"))));
@@ -1094,97 +1133,230 @@
     return svg;
   }
 
-  async function openHouse() {
-    openSheet("Casa", N.h("p", { class: "sheet-sub" }, "Cargando…"));
-    const L = window.NexusLights, local = !!(L && L.available());
-    let j = null, plan = null, lights = null;
-    try {
-      [j, plan, lights] = await Promise.all([
+  // Casa instantánea: se pinta con datos locales/caché y Shelly Cloud + revalidación del
+  // plano llegan después, sin bloquear. Con la app de la tablet ni se pide Shelly Cloud:
+  // el control es local.
+  const houseCache = { plan: null, devices: null, lights: null, at: 0 };
+  function cachedPlan() {
+    if (houseCache.plan) return houseCache.plan;
+    const L = window.NexusLights;
+    if (L && L.cachedPlan && L.cachedPlan()) return L.cachedPlan();
+    try { return JSON.parse(localStorage.getItem("nexus.floorplan") || "null"); } catch { return null; }
+  }
+  async function preloadHouse() {
+    const local = !!(window.NexusLights && window.NexusLights.available());
+    if (local) return; // el plano local ya está en caché y lights.js lo revalida en reposo
+    const plan = await N.api("/api/floorplan").then((r) => r.plan).catch(() => null);
+    if (plan) { houseCache.plan = plan; houseCache.at = Date.now(); }
+    {
+      const [j, lights] = await Promise.all([
         N.api("/api/devices").catch(() => null),
-        N.api("/api/floorplan").then((r) => r.plan).catch(() => null),
-        local ? Promise.resolve(null) : N.api("/api/lights").catch(() => null)]);
-    } catch { /* sin conexión */ }
-    if (!sheet) return;
-    const body = [];
-    const hasPlan = !!(plan && plan.rooms && plan.rooms.length);
-    // Sin la app de la tablet, las luces que reportó la tablet al servidor
-    const serverLights = !local && lights && Array.isArray(lights.bulbs) && lights.bulbs.length > 0;
-    if (hasPlan || local || serverLights) {
-      // Hoja propia de Casa: casi toda la pantalla, para que el plano sea lo principal
-      sheet.firstChild.classList.add("wide", "house-sheet");
-      // Plano y Habitaciones comparten los candados: se cierran al abrir Casa, no al cambiar de vista
-      if (local) L.lockAll();
-      const views = [];
-      if (hasPlan) views.push(["plan", "Plano"]);
-      if ((local || serverLights) && window.NexusRooms) views.push(["rooms", "Habitaciones"]);
-      if (!views.length) views.push(["plan", "Plano"]);
-      const area = N.h("div", { class: "house-view" });
-      let server = null;
-      const serverAdapter = () => {
-        if (server) return server;
-        // Sin conexión en vivo en esta página: se confirma pidiendo el estado de nuevo
-        server = window.NexusRooms.serverAdapter({ api: N.api, noLive: true });
-        server.refresh().catch(() => {});
-        return server;
-      };
-      const tabs = views.map(([v, label]) => N.h("button", { type: "button", role: "tab", "aria-selected": "false", "data-view": v, onclick: () => show(v) }, label));
-      const seg = views.length > 1 ? N.h("div", { class: "seg house-seg", role: "tablist", "aria-label": "Vista de la casa" }, ...tabs) : null;
-      if (seg) seg.addEventListener("keydown", (e) => {
-        if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-        const i = views.findIndex(([v]) => v === area.dataset.view), n = (i + (e.key === "ArrowRight" ? 1 : -1) + views.length) % views.length;
-        show(views[n][0]); tabs[n].focus();
-      });
-      // Aviso y botones del plano en el encabezado (junto al selector), no sobre el dibujo
-      const tools = N.h("div", { class: "house-tools plan-top" });
-      function show(v) {
-        area.dataset.view = v;
-        tools.replaceChildren();
-        tabs.forEach((t) => { const on = t.dataset.view === v; t.setAttribute("aria-selected", String(on)); t.tabIndex = on ? 0 : -1; });
-        if (v === "rooms") {
-          const box = N.h("div", { class: "house-rooms" });
-          area.replaceChildren(box);
-          window.NexusRooms.mount(box, local ? L.roomsAdapter() : serverAdapter(), { empty: "Todavía no hay luces." });
-          // Estado al día mientras se ve: la tablet consulta los aparatos; sin la app, el servidor
-          const tick = () => (local ? L.poll() : serverAdapter().refresh()).catch(() => {});
-          const live = setInterval(() => { if (!box.isConnected) return clearInterval(live); tick(); }, local ? 5000 : 10000);
-          tick();
-        } else if (local) {
-          // Luces Shelly locales sobre el plano (la tablet guarda dónde está cada una)
-          area.replaceChildren(L.planView(plan, (p) => N.api("/api/floorplan", { method: "PUT", body: { plan: p } }), { toolbar: tools }));
-        } else {
-          tools.replaceChildren(N.h("p", { class: "sheet-sub plan-hint" }, j && j.devices && j.devices.length ? "Toca una luz para encenderla o apagarla." : "Plano listo. Las luces aparecerán aquí cuando conectes dispositivos Shelly."));
-          area.replaceChildren(N.h("div", { class: "plan-wrap" }, N.h("div", { class: "plan-stage" }, floorPlan(plan, (j && j.devices) || []))));
-        }
-      }
-      // En la tablet la vista principal es el Plano
-      show(views[0][0]);
-      // El selector va en el encabezado y los extras en una fila compacta bajo el plano:
-      // así no le quitan alto al plano
-      const head = sheet.firstChild.firstChild;
-      const title = head.querySelector("h2");
-      if (title) title.after(...(seg ? [seg] : []), tools); else head.append(...(seg ? [seg] : []), tools);
-      sheet.firstChild.replaceChildren(head, area, N.h("div", { class: "house-foot" }, houseExtras(), guestButton()));
-      return;
+        N.api("/api/lights").catch(() => null)]);
+      if (j) houseCache.devices = j;
+      if (lights) houseCache.lights = lights;
     }
-    if (!j) body.push(N.h("p", { class: "empty" }, "No pude consultar los dispositivos."));
-    else if (!j.configured || !j.devices.length) {
-      body.push(N.h("p", { class: "sheet-sub" }, "Aún no hay dispositivos conectados."),
-        N.h("p", { class: "empty" }, "Cuando tengas enchufes o luces Shelly en la app Shelly, NEXUS podrá encenderlos y apagarlos desde aquí y por voz («Oye NEXUS, apaga la lámpara del living»)."));
-    } else {
-      body.push(N.h("ul", { class: "al-list" }, ...j.devices.map((d) => {
-        const sw = N.h("button", { class: "switch", type: "button", role: "switch", "aria-checked": String(!!d.on), disabled: d.online ? null : true, "aria-label": d.name });
-        sw.addEventListener("click", async () => {
-          const on = sw.getAttribute("aria-checked") !== "true";
-          sw.setAttribute("aria-checked", String(on));
-          try { await N.api("/api/devices/" + d.key, { method: "POST", body: { on } }); }
-          catch (err) { sw.setAttribute("aria-checked", String(!on)); N.toast(err.message); }
+  }
+
+  async function openHouse() {
+    const L = window.NexusLights, local = !!(L && L.available());
+    let plan = cachedPlan();
+    let j = houseCache.devices, lights = houseCache.lights;
+    const paintable = () => !!((plan && plan.rooms && plan.rooms.length) || local ||
+      (!local && lights && Array.isArray(lights.bulbs) && lights.bulbs.length));
+    openSheet("Casa", N.h("p", { class: "sheet-sub" }, paintable() ? "" : "Cargando…"));
+    const wrap = sheet;
+    if (wrap) wrap.dataset.kind = "house";
+    let view = "plan", chose = false, lockedOnce = false;
+    const alive = () => sheet === wrap && wrap.isConnected;
+    const editing = () => !!wrap.querySelector(".plan.editing, .room-names");
+
+    function paint() {
+      if (!alive()) return;
+      const hasPlan = !!(plan && plan.rooms && plan.rooms.length);
+      const serverLights = !local && lights && Array.isArray(lights.bulbs) && lights.bulbs.length > 0;
+      if (hasPlan || local || serverLights) {
+        sheet.firstChild.classList.add("wide", "house-sheet");
+        if (local && !lockedOnce) { L.lockAll(); lockedOnce = true; }
+        const views = [];
+        if (hasPlan) views.push(["plan", "Plano"]);
+        if ((local || serverLights) && window.NexusRooms) views.push(["rooms", "Habitaciones"]);
+        if (!views.length) views.push(["plan", "Plano"]);
+        if (!views.some(([v]) => v === view)) view = views[0][0];
+        const area = N.h("div", { class: "house-view" });
+        let server = null;
+        const serverAdapter = () => {
+          if (server) return server;
+          server = window.NexusRooms.serverAdapter({ api: N.api, noLive: true });
+          server.refresh().catch(() => {});
+          return server;
+        };
+        const tabs = views.map(([v, label]) => N.h("button", { type: "button", role: "tab", "aria-selected": "false", "data-view": v,
+          onclick: () => { chose = true; show(v); } }, label));
+        const seg = views.length > 1 ? N.h("div", { class: "seg nx-seg house-seg", role: "tablist", "aria-label": "Vista de la casa" }, ...tabs) : null;
+        if (seg) seg.addEventListener("keydown", (e) => {
+          if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+          const i = views.findIndex(([v]) => v === area.dataset.view), n = (i + (e.key === "ArrowRight" ? 1 : -1) + views.length) % views.length;
+          chose = true; show(views[n][0]); tabs[n].focus();
         });
-        return N.h("li", { class: "al-row" + (d.online ? "" : " off") },
-          N.h("span", { class: "al-main" }, N.h("span", { class: "al-meta" }, N.h("span", { class: "al-label" }, d.name), N.h("span", { class: "al-days" }, (d.room ? d.room + " · " : "") + (d.online ? (d.on ? "Encendido" : "Apagado") : "Desconectado")))),
-          sw);
-      })));
+        const tools = N.h("div", { class: "house-tools plan-top" });
+        function show(v) {
+          view = v;
+          area.dataset.view = v;
+          tools.replaceChildren();
+          tabs.forEach((t) => { const on = t.dataset.view === v; t.setAttribute("aria-selected", String(on)); t.tabIndex = on ? 0 : -1; });
+          if (v === "rooms") {
+            const box = N.h("div", { class: "house-rooms" });
+            area.replaceChildren(box);
+            window.NexusRooms.mount(box, local ? L.roomsAdapter() : serverAdapter(), { empty: "Todavía no hay luces." });
+            const tick = () => { if (!document.hidden) (local ? L.poll() : serverAdapter().refresh()).catch(() => {}); };
+            const live = setInterval(() => { if (!box.isConnected) return clearInterval(live); tick(); }, local ? 5000 : 10000);
+            tick();
+          } else if (local && hasPlan) {
+            area.replaceChildren(L.planView(plan, (pl) => N.api("/api/floorplan", { method: "PUT", body: { plan: pl } }), { toolbar: tools }));
+          } else if (local) {
+            tools.replaceChildren(N.h("p", { class: "sheet-sub plan-hint" }, "Cargando el plano…"));
+            area.replaceChildren(N.h("p", { class: "empty" }, "Un momento: estoy trayendo el plano guardado."));
+          } else {
+            tools.replaceChildren(N.h("p", { class: "sheet-sub plan-hint" }, j && j.devices && j.devices.length ? "Toca una luz para encenderla o apagarla." : "Plano listo. Las luces aparecerán aquí cuando conectes dispositivos Shelly."));
+            area.replaceChildren(N.h("div", { class: "plan-wrap" }, N.h("div", { class: "plan-stage" }, floorPlan(plan, (j && j.devices) || []))));
+          }
+        }
+        show(view);
+        const head = sheet.firstChild.firstChild;
+        const title = head.querySelector("h2");
+        if (title) title.after(...(seg ? [seg] : []), tools); else head.append(...(seg ? [seg] : []), tools);
+        sheet.firstChild.replaceChildren(head, area, N.h("div", { class: "house-foot" }, houseExtras()));
+        return;
+      }
+      const body = [];
+      if (!j) body.push(N.h("p", { class: "empty" }, "No pude consultar los dispositivos."));
+      else if (!j.configured || !j.devices.length) {
+        body.push(N.h("p", { class: "sheet-sub" }, "Aún no hay dispositivos conectados."),
+          N.h("p", { class: "empty" }, "Cuando tengas enchufes o luces Shelly en la app Shelly, NEXUS podrá encenderlos y apagarlos desde aquí y por voz («Oye NEXUS, apaga la lámpara del living»)."));
+      } else {
+        body.push(N.h("ul", { class: "al-list nx-group" }, ...j.devices.map((d) => {
+          const sw = N.h("button", { class: "switch", type: "button", role: "switch", "aria-checked": String(!!d.on), disabled: d.online ? null : true, "aria-label": d.name });
+          sw.addEventListener("click", async () => {
+            const on = sw.getAttribute("aria-checked") !== "true";
+            sw.setAttribute("aria-checked", String(on));
+            try { await N.api("/api/devices/" + d.key, { method: "POST", body: { on } }); }
+            catch (err) { sw.setAttribute("aria-checked", String(!on)); N.toast(err.message); }
+          });
+          return N.h("li", { class: "al-row" + (d.online ? "" : " off") },
+            N.h("span", { class: "al-main" }, N.h("span", { class: "al-meta" }, N.h("span", { class: "al-label" }, d.name), N.h("span", { class: "al-days" }, (d.room ? d.room + " · " : "") + (d.online ? (d.on ? "Encendido" : "Apagado") : "Desconectado")))),
+            sw);
+        })));
+      }
+      sheet.firstChild.replaceChildren(sheet.firstChild.firstChild, ...body, houseExtras());
     }
-    sheet.firstChild.replaceChildren(sheet.firstChild.firstChild, ...body, houseExtras(), guestButton());
+
+    if (paintable()) paint();
+    // Revalidación diferida: plano primero; Shelly Cloud solo sin app local y después de pintar
+    const freshPlan = await N.api("/api/floorplan").then((r) => r.plan).catch(() => null);
+    if (!alive()) return;
+    if (freshPlan && JSON.stringify(freshPlan) !== JSON.stringify(plan)) {
+      plan = freshPlan; houseCache.plan = freshPlan; houseCache.at = Date.now();
+      if (!editing()) paint();
+    } else if (!paintable() && !local) {
+      lights = await N.api("/api/lights").catch(() => null);
+      if (!alive()) return;
+      if (lights) houseCache.lights = lights;
+      if (paintable()) paint();
+    }
+    if (!local) {
+      const [freshJ, freshLights] = await Promise.all([
+        N.api("/api/devices").catch(() => null),
+        lights ? Promise.resolve(lights) : N.api("/api/lights").catch(() => null)]);
+      if (!alive() || editing()) return;
+      if (wrap.contains(document.activeElement) && document.activeElement !== sheet.firstChild) return;
+      const changed = JSON.stringify(freshJ) !== JSON.stringify(j) || JSON.stringify(freshLights) !== JSON.stringify(lights);
+      if (freshJ) { j = freshJ; houseCache.devices = freshJ; }
+      if (freshLights) { lights = freshLights; houseCache.lights = freshLights; }
+      if (changed || !paintable()) paint();
+    }
+  }
+
+
+  // ---------- navegación por intención: Hoy / Casa / Familia / Energía / Más ----------
+  // Listas agrupadas con filas táctiles; lo diario sigue a un toque desde la principal.
+  function navRow(icon, title, sub, run, badge) {
+    return N.h("li", {}, N.h("button", { class: "nx-row", type: "button", onclick: run },
+      N.h("span", { class: "nx-row-ic", html: N.ICON[icon] || N.ICON.info }),
+      N.h("span", { class: "nx-row-main" }, N.h("span", { class: "nx-row-t" }, title),
+        sub ? N.h("span", { class: "nx-row-s" }, sub) : null),
+      badge ? N.h("span", { class: "nx-badge" }, String(badge)) : null,
+      N.h("span", { class: "nx-chev", "aria-hidden": "true" }, "›")));
+  }
+  const navGroup = (title, rows) => N.h("section", { class: "nx-section" },
+    title ? N.h("h3", { class: "nx-section-t" }, title) : null,
+    N.h("ul", { class: "nx-group" }, ...rows.filter(Boolean)));
+  const navFold = (title, rows) => N.h("details", { class: "nx-fold" },
+    N.h("summary", {}, title), N.h("ul", { class: "nx-group" }, ...rows.filter(Boolean)));
+  const lazyOpen = (name, method, arg) => async () => {
+    try { (await window.NexusLazy.load(name))[method](arg); }
+    catch (e) { N.toast(e.message); }
+  };
+  function openSection(id) {
+    const back = () => openSection(id);
+    const go = (open) => goFrom(back, open);
+    const d = data || {};
+    const pending = (d.shopping || []).filter((i) => !i.done).length;
+    const dueChores = (d.chores || []).filter((c) => c.dueIn <= 0).length;
+    const L = window.NexusLights;
+    const lightsRow = (title, sub, fn) => navRow("bulb", title, sub, go(() => {
+      if (L && L.available()) fn(L);
+      else N.toast("Eso se hace desde la app de la tablet, con las luces en la red de casa");
+    }));
+    if (id === "hoy") {
+      const bs = N.briefingSlot && N.briefingSlot();
+      openSheet("Hoy",
+        navGroup(null, [
+          navRow("calendar", "Agenda familiar", "14 días, por persona", go(lazyOpen("agenda", "open"))),
+          navRow("alarm", "Alarmas y temporizador", "La próxima, en la línea de la fecha", go(() => window.NexusAlarms.openSheet())),
+          navRow("sun", "Clima en detalle", "7 días y hora a hora", go(lazyOpen("weather", "open", 0))),
+          navRow("warn", "Avisos", "SMHI, aurora, polen, UV y consejos", go(() => openNotices(extraPills().info))),
+          bs ? navRow(bs.icon, bs.label, "Se lee al tocarlo", () => N.playBriefing(bs)) : null,
+        ]));
+    } else if (id === "familia") {
+      openSheet("Familia",
+        navGroup(null, [
+          navRow("cart", "Compras", pending ? pending + " por comprar" : "Lista vacía", go(openList), pending || null),
+          navRow("note", "Notas", "Escritas y de voz", go(openNotes), (d.notes || []).length || null),
+          navRow("menu", "Menú de la semana", d.menu && d.menu[0] && d.menu[0].meal ? "Hoy: " + d.menu[0].meal : "Qué cenamos y cocinar paso a paso", go(openMenuFresh)),
+          navRow("check", "Tareas de la casa", dueChores ? dueChores + " tocan ahora" : "Turnos y cada cuánto", go(openChores), dueChores || null),
+          navRow("note", "Recados al llegar", (d.errands || []).length ? (d.errands.length + " esperando") : "Para cuando alguien llegue", go(openErrands)),
+          navRow("home", "Familia lejos", "Su hora, arriba del panel", go(openAbroad)),
+        ]));
+    } else if (id === "energia") {
+      const p = d.power;
+      openSheet("Energía",
+        navGroup(null, [
+          navRow("bolt", "Luz", p ? "Ahora " + kr(p.real ? p.real.now : p.now.sek) + " kr/kWh · gasto del mes" : "Precio y gasto del mes", go(openPower)),
+          navRow("bolt", "Consumo de luces y enchufes", "Por hora, por día y por equipo", go(() => L ? L.openUsage() : N.toast("Sin datos de consumo"))),
+          navRow("plug", "Equipos de la casa", "Lo que gasta cada equipo", go(openAppliances)),
+        ]),
+        navFold("Administración de luces", [
+          lightsRow("Programar", "Horarios guardados en cada equipo", (x) => x.openSchedules()),
+          lightsRow("Nombrar ampolletas", "Parpadean para saber cuál es", (x) => x.openSetup()),
+          lightsRow("Luces y enchufes", "Habitaciones, consumo en vivo y candados", (x) => x.open()),
+        ]));
+    } else if (id === "mas") {
+      openSheet("Más",
+        navGroup(null, [
+          navRow("music", "Música en tablet", "Spotify y YouTube en esta tablet", go(openMusic)),
+          navRow("home", "Apps en TV", "Control remoto y apps de la tele", go(openTv)),
+          navRow("note", "Invitado con QR", "Compras y notas, nada más", go(() => openGuest())),
+          navRow("flag", "Vacaciones", "Panel atenuado y lista de salida", go(openVacation)),
+        ]),
+        navFold("Administración", [
+          navRow("plug", "Equipos de la casa", "Watts y horas de cada equipo", go(openAppliances)),
+          lightsRow("Nombrar ampolletas", "Parpadean para saber cuál es", (x) => x.openSetup()),
+          lightsRow("Programar luces", "Horarios en cada equipo", (x) => x.openSchedules()),
+          (() => { const b = sensorButton(); return b ? N.h("li", { class: "nx-row-wrap" }, b) : null; })(),
+        ]));
+    } else {
+      openHouse();
+    }
   }
 
   // ---------- notas nuevas: sonido de aviso ----------
@@ -1269,6 +1441,8 @@
     } catch { return scheduleLive(); }
     live.onopen = () => {
       liveRetry = 2000;
+      document.dispatchEvent(new CustomEvent("nexus-live", { detail: { live: true } }));
+      schedulePolling();
       clearInterval(livePing);
       livePing = setInterval(() => { try { live.send("ping"); } catch { /* se reconecta al cerrarse */ } }, 25000);
       refresh(); // por si cambió algo mientras estaba desconectada
@@ -1298,11 +1472,13 @@
         data.powerMonth = m.powerMonth;
         render();
         if (sheet && sheet.dataset.kind === "power") openPower();
-      } else if (m.type === "tv" && m.id && window.NexusTV) {
+      } else if (m.type === "tv" && m.id) {
         // Orden de tele que llega desde un celular: la tablet la ejecuta y avisa del resultado
         const report = (ok, msg) => N.api("/api/tv/result", { method: "POST", body: { id: m.id, ok, msg } }).catch(() => {});
-        if (!window.NexusTV.available()) report(false, "La tablet no tiene la app con control de tele");
-        else window.NexusTV.run(m.action, m.arg || "").then(() => report(true, "")).catch((e) => report(false, e.message));
+        window.NexusLazy.load("tv").then((TV) => {
+          if (!TV.available()) report(false, "La tablet no tiene la app con control de tele");
+          else TV.run(m.action, m.arg || "").then(() => report(true, "")).catch((e) => report(false, e.message));
+        }).catch((e) => report(false, e.message));
       } else if (m.type === "lightspoll" && window.NexusLights) {
         // Alguien cambió luces por la nube de Shelly: leer el estado real
         window.NexusLights.poll().catch(() => {});
@@ -1317,18 +1493,18 @@
       } else if (m.type === "receipts" && m.receipts) {
         data.receipts = m.receipts;
         if (sheet && /Lista de compras/.test(sheet.textContent)) refreshListSheet();
-      } else if (m.type === "cook" && m.recipe && window.NexusCook) {
+      } else if (m.type === "cook" && m.recipe) {
         // Receta enviada desde el celular: se abre el modo cocina, sin hablar
         if (N.wakePanel) N.wakePanel();
         closeSheet();
-        window.NexusCook.start(m.recipe, { silent: true });
+        window.NexusLazy.load("cook").then((C) => C.start(m.recipe, { silent: true })).catch(() => {});
       } else if (m.type === "notes" && Array.isArray(m.notes)) {
         data.notes = m.notes; liveAt.notes = Date.now();
         checkNewNotes(m.notes);
         render();
       }
     };
-    live.onclose = () => { clearInterval(livePing); live = null; scheduleLive(); };
+    live.onclose = () => { clearInterval(livePing); live = null; document.dispatchEvent(new CustomEvent("nexus-live", { detail: { live: false } })); schedulePolling(); scheduleLive(); };
     live.onerror = () => { try { live.close(); } catch { /* */ } };
   }
   function scheduleLive() {
@@ -1344,25 +1520,48 @@
   }
 
   let family = null;
+  let homeTimer = null, mediaTimer = null;
+  const liveUp = () => !!(live && live.readyState === 1);
+  function schedulePolling() {
+    clearTimeout(homeTimer); clearTimeout(mediaTimer);
+    const T = window.NexusTablet, visible = document.visibilityState === "visible";
+    const homeMs = T.pollDelay("home", { live: liveUp(), visible });
+    if (homeMs) homeTimer = setTimeout(() => { refresh(); schedulePolling(); }, homeMs);
+    if (hasMediaBridge()) {
+      const mediaMs = T.pollDelay("media", { visible });
+      if (mediaMs) mediaTimer = setTimeout(() => { pollMedia(); schedulePolling(); }, mediaMs);
+    }
+  }
   function init(ctx) {
     N = ctx;
     N.api("/api/config").then((c) => { family = c.family || []; }).catch(() => {});
-    setInterval(renderAbroad, 30 * 1000);
+    setInterval(() => { if (!document.hidden) renderAbroad(); }, 30 * 1000);
     refresh();
     connectLive();
-    setInterval(refresh, REFRESH_MS);
-    if (hasMediaBridge()) setInterval(() => { if (document.visibilityState === "visible") pollMedia(); }, 2000);
-    window.addEventListener("resize", fitChips);
+    schedulePolling();
+    window.addEventListener("resize", scheduleFit);
     // La línea de la alarma cambia de ancho al cargarse: volver a medir la franja de avisos
-    if (window.ResizeObserver) { const ro = new ResizeObserver(() => fitChips()); ro.observe($("pills")); ro.observe($("pillsTop")); }
-    window.addEventListener("resize", fitLayout);
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { fitLayout(); fitChips(); });
-    // Al salir a Spotify/YouTube, el micrófono se suelta (y vuelve al regresar)
-    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
+    if (window.ResizeObserver) {
+      let lastW = "";
+      const ro = new ResizeObserver(() => {
+        const w = $("pills").clientWidth + "x" + $("pillsTop").clientWidth;
+        if (w !== lastW) { lastW = w; scheduleFit(); }
+      });
+      ro.observe($("pills")); ro.observe($("pillsTop"));
+    }
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(scheduleFit);
+    // Al volver visible o recuperar la red: refresco inmediato y polling al día
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") { refresh(); pollMedia(); }
+      schedulePolling();
+    });
+    window.addEventListener("online", () => { refresh(); schedulePolling(); });
+    // Precarga en reposo de Casa: plano (y dispositivos sin app) listos antes de tocar Casa
+    window.NexusLazy.idle(() => { preloadHouse().catch(() => {}); });
   }
 
   let lightsT = null;
-  const refreshLights = () => { clearTimeout(lightsT); lightsT = setTimeout(() => { if (data) { lastKey = ""; render(); } }, 300); };
-  window.NexusHome = { init, refresh, refreshLights, openWarn, openSheet: (...a) => { backTo = openHouse; return openSheet(...a); }, openList, openMusic, openHouse, openApp, openChores, openMenu: openMenuFresh, vacationActive, fitLayout, settings: () => (data && data.settings) || {},
+  const refreshLights = () => { clearTimeout(lightsT); lightsT = setTimeout(() => { if (data) render(); }, 300); }; // la clave visible decide si hay redibujo
+  window.NexusHome = { init, refresh, refreshLights, openWarn, openSheet: (...a) => { if (sheet && sheet.dataset.kind === "house") backTo = openHouse; return openSheet(...a); }, openList, openMusic, openHouse, openApp, openChores, openMenu: openMenuFresh, openPower, openPlants, openPresence, openNotes, openErrands, openAbroad, openVacation, openGuest, openSection, closeSheet, liveUp, vacationActive, fitLayout: scheduleFit, settings: () => (data && data.settings) || {},
     timers: () => ((data && data.timers) || []).map((t) => ({ ...t, endsAt: t.endsAt + (data.skew || 0) })) };
 })();

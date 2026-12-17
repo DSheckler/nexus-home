@@ -7,6 +7,8 @@
 //   [{ "key": "salon", "name": "Lámpara del salón", "id": "<Device Id>", "type": "switch"|"light", "channel": 0, "room": "Salón" }]
 // Límite de Shelly: 1 petición por segundo.
 
+import { shellyLimiter, cloudStatus, invalidateCloudStatus } from "./shellycloud.js";
+
 const cfgOk = (env) => Boolean(env.SHELLY_AUTH_KEY && env.SHELLY_SERVER);
 
 export async function listDeviceConfig(env) {
@@ -30,12 +32,9 @@ export async function setDeviceConfig(env, list) {
   return clean;
 }
 
-let lastCall = 0;
 async function shelly(env, path, payload) {
-  // Respeta el límite de 1 petición/segundo de Shelly
-  const wait = lastCall + 1050 - Date.now();
-  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-  lastCall = Date.now();
+  // Mismo limitador compartido que el resto de la nube de Shelly (1/segundo)
+  return shellyLimiter.schedule(async () => {
   const host = String(env.SHELLY_SERVER).replace(/^https?:\/\//, "").replace(/\/.*$/, "");
   const res = await fetch(`https://${host}${path}?auth_key=${encodeURIComponent(env.SHELLY_AUTH_KEY)}`, {
     method: "POST",
@@ -51,6 +50,7 @@ async function shelly(env, path, payload) {
     throw new Error("Shelly: " + msg);
   }
   return data;
+  });
 }
 
 // Estado de todos los dispositivos (hasta 10 por consulta)
@@ -58,17 +58,12 @@ export async function getDevices(env) {
   const list = await listDeviceConfig(env);
   if (!cfgOk(env)) return { configured: false, devices: list.map((d) => ({ ...d, online: null, on: null })) };
   if (!list.length) return { configured: true, devices: [] };
-  const ids = [...new Set(list.map((d) => d.id))];
-  const states = [];
-  for (let i = 0; i < ids.length; i += 10) {
-    const r = await shelly(env, "/v2/devices/api/get", { ids: ids.slice(i, i + 10), select: ["status"] });
-    if (Array.isArray(r)) states.push(...r);
-  }
-  const byId = new Map(states.map((s) => [s.id, s]));
+  // Estado cacheado/coalescido compartido con las luces del plano (20 s)
+  const byId = await cloudStatus(env, list.map((d) => d.id));
   return {
     configured: true,
     devices: list.map((d) => {
-      const s = byId.get(d.id);
+      const s = byId[String(d.id).toLowerCase()];
       const comp = s && s.status && (s.status[`${d.type}:${d.channel}`] || s.status[`switch:${d.channel}`] || s.status[`light:${d.channel}`]);
       return {
         ...d,
@@ -96,5 +91,6 @@ export async function controlDevice(env, who, { on, brightness }) {
     if (typeof on !== "boolean") throw new Error("Indica encender o apagar");
     await shelly(env, "/v2/devices/api/set/switch", { id: d.id, channel: d.channel, on });
   }
+  invalidateCloudStatus([d.id]);
   return { name: d.name, on: brightness ? true : on, brightness: brightness ?? null };
 }

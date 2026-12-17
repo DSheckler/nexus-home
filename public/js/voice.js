@@ -159,13 +159,13 @@
 
   async function handleReply(text, j) {
     const ck = j.changed && j.changed.cook;
-    if (typeof ck === "string" && window.NexusCook) { // orden de cocina: la receta dice el paso
+    if (typeof ck === "string") { // orden de cocina: la receta dice el paso
       endConversation();
-      window.NexusCook.command(ck);
+      window.NexusLazy.load("cook").then((C) => C.command(ck)).catch(() => {});
       return;
     }
-    if (ck && ck.start && window.NexusCook) window.NexusCook.start(ck.start, { silent: true });
-    if (j.changed && j.changed.tv && window.NexusTV) window.NexusTV.fromVoice(j.changed.tv);
+    if (ck && ck.start) window.NexusLazy.load("cook").then((C) => C.start(ck.start, { silent: true })).catch(() => {});
+    if (j.changed && j.changed.tv) window.NexusLazy.load("tv").then((TV) => TV.fromVoice(j.changed.tv)).catch(() => {});
     if (j.changed && j.changed.lights && window.NexusLights) window.NexusLights.fromVoice(j.changed.lights);
     history.push({ role: "user", text }, { role: "assistant", text: j.reply });
     history = history.slice(-8);

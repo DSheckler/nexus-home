@@ -8,7 +8,7 @@ import { listAlarms, createAlarm, updateAlarm, deleteAlarm } from "./alarms.js";
 import { askAssistant } from "./assistant.js";
 import { getUsage, addUsage, VOICE_LIMIT, DAILY_FREE } from "./usage.js";
 import * as H from "./household.js";
-import { getPower, getWarnings, getBriefing, getEveningBriefing } from "./extras.js";
+import { getWarnings, getBriefing, getEveningBriefing } from "./extras.js";
 import { trackEnergy, energySummary, energyHistory } from "./lightenergy.js";
 import { getDevices, controlDevice, setDeviceConfig } from "./devices.js";
 import { loadConfig, config } from "./config.js";
@@ -23,12 +23,14 @@ import { getAir, getAurora } from "./outdoor.js";
 import * as S from "./smart.js";
 import { handlePush, startWatches, ensureWatches, watchStatus } from "./gcalpush.js";
 import { serveAsset } from "./assets.js";
+import { homeSnapshot } from "./home.js";
+import { wakeGate, clientLogGate } from "./throttle.js";
 
 export { HomeHub } from "./hub.js";
 
 // Cambiar en cada publicación: la tablet se recarga sola al detectarlo, y todos los JS/CSS del
 // panel se piden con ?v=VERSION (src/assets.js), así nunca se mezclan archivos de dos versiones.
-const VERSION = "1.41.7";
+const VERSION = "1.42.1";
 
 // Todo lo de la casa en una sola petición para el panel
 // Orden de luces validada (lightCmd) y a qué aparatos va (resolveTargets): src/lightstate.js
@@ -108,22 +110,6 @@ function forwardDevices(env, ctx, r, scope) {
   if (r.changed.tv) notify(env, ctx, { type: "tv", id: "tv" + Date.now().toString(36), action: r.changed.tv.action, arg: String(r.changed.tv.arg || "").slice(0, 80) }, ["full"]);
 }
 
-async function homeSnapshot(env) {
-  const safe = (p) => p.catch(() => null);
-  const [timers, shopping, notes, garbage, power, warnings, settings, dates, reminders, chores, plants, menu, school, abroad, air, aurora] = await Promise.all([
-    safe(H.listTimers(env)), safe(H.listShopping(env)), safe(H.listNotes(env)),
-    safe(H.nextPickups(env)), safe(getPower()), safe(getWarnings(env)), safe(H.getSettings(env)), safe(H.upcomingDates(env, 7)),
-    safe(P.listReminders(env)), safe(P.listChores(env)), safe(L.listPlants(env)), safe(L.getMenu(env, 2)), safe(L.schoolSummary(env)),
-    safe(L.getAbroad(env)), safe(getAir(env)), safe(getAurora(env)),
-  ]);
-  const [presence, errands, shopSuggest, receipts] = await Promise.all([
-    safe(S.getPresence(env)), safe(S.listErrands(env)), safe(S.shoppingSuggestions(env, shopping)), safe(S.receiptsSummary(env)),
-  ]);
-  const ai = { used: await getUsage(env).catch(() => 0), free: DAILY_FREE };
-  const season = L.seasonNotices(7);
-  return { timers, shopping, notes, garbage, power, warnings, settings, dates, reminders, chores, plants, menu, school, abroad, air, aurora, season, ai, presence, errands, shopSuggest, receipts: receipts && { current: receipts.current, previous: receipts.previous }, now: Date.now() };
-}
-
 const MAX_AUDIO_BYTES = 2 * 1024 * 1024; // ~1 minuto de voz comprimida
 const TTS_MODEL = "@cf/deepgram/aura-2-es";
 const TTS_NEURONS_PER_CHAR = 2.7273;     // 2727,27 neuronas por 1.000 caracteres
@@ -153,7 +139,8 @@ async function whisper(env, base64, count = true, { wake = false } = {}) {
     // la copiara con ruido, no coincide con "Oye NEXUS…" al principio y no activa nada.
     audio: base64, language: "es", initial_prompt: wake ? "Asistente de casa llamado Nexus." : whisperPrompt(),
   });
-  await addUsage(env, wake ? WAKE_NEURONS : STT_NEURONS).catch(() => {});
+  // Cuota agrupada: 2-5 neuronas por fragmento no merecen una escritura KV cada una
+  await addUsage(env, wake ? WAKE_NEURONS : STT_NEURONS, { batchBelow: 20 }).catch(() => {});
   let text = (r.text || "").trim();
   if (HALLUCINATION.test(text)) text = "";
   // Si solo repite la pista (los nombres y la ciudad), no se ha dicho nada
@@ -168,10 +155,11 @@ function toBase64(buf) {
   return btoa(bin);
 }
 
+const MAX_WAKE_BYTES = 512 * 1024; // fragmento «Oye NEXUS»: ~5 s de WAV a 16 kHz son ~160 KB
 async function transcribe(request, env, wake = false) {
   const buf = await request.arrayBuffer();
   if (!buf.byteLength) throw new Error("No llegó audio");
-  if (buf.byteLength > MAX_AUDIO_BYTES) throw new Error("Grabación demasiado larga");
+  if (buf.byteLength > (wake ? MAX_WAKE_BYTES : MAX_AUDIO_BYTES)) throw new Error("Grabación demasiado larga");
   return whisper(env, toBase64(buf), true, { wake });
 }
 
@@ -314,10 +302,23 @@ async function handleApi(request, env, url, ctx) {
   if (path === "/api/transcribe" && method === "POST") {
     // ?wake=1: fragmento corto de la escucha en espera ("Oye NEXUS").
     // Se corta antes de agotar la cuota para que el asistente siga respondiendo.
-    if (url.searchParams.get("wake") && (await getUsage(env)) > WAKE_LIMIT) {
+    const wake = !!url.searchParams.get("wake");
+    if (wake && (await getUsage(env)) > WAKE_LIMIT) {
       return json({ ok: false, error: "quota" }, 429);
     }
-    return json({ ok: true, text: await transcribe(request, env, !!url.searchParams.get("wake")) });
+    if (wake) {
+      // Segunda barrera en el servidor (la tablet ya limita): 1 fragmento en
+      // análisis, hueco mínimo y tope por ventana. Rechazado = texto vacío,
+      // nunca 429 (eso la tablet lo lee como cuota agotada hasta mañana).
+      const gate = wakeGate.tryStart();
+      if (!gate.ok) return json({ ok: true, text: "", skipped: gate.reason });
+      try {
+        return json({ ok: true, text: await transcribe(request, env, true) });
+      } finally {
+        wakeGate.finish();
+      }
+    }
+    return json({ ok: true, text: await transcribe(request, env, false) });
   }
   if (path === "/api/assistant" && method === "POST") {
     const r = await askAssistant(env, await body(request));
@@ -341,7 +342,12 @@ async function handleApi(request, env, url, ctx) {
   if (path === "/api/log") {
     if (method === "POST") {
       const b = await body(request);
-      const e = { at: new Date().toISOString(), ...Object.fromEntries(Object.entries(b || {}).slice(0, 8).map(([k, v]) => [k.slice(0, 20), String(v).slice(0, 300)])) };
+      const src = b && typeof b === "object" && !Array.isArray(b) ? b : {};
+      const fields = Object.fromEntries(Object.entries(src).slice(0, 8).map(([k, v]) => [k.slice(0, 20), String(v).slice(0, 300)]));
+      // El mismo error en racha no escribe KV cada vez; tope por minuto.
+      const gate = clientLogGate.accept(fields);
+      if (!gate.ok) return json({ ok: true, ...(gate.deduped ? { deduped: true } : { dropped: true }) });
+      const e = { at: new Date().toISOString(), ...fields };
       console.log("tablet", JSON.stringify(e));
       const list = (await env.NEXUS_KV.get("clientlog", "json")) || [];
       await env.NEXUS_KV.put("clientlog", JSON.stringify([...list, e].slice(-40)), { expirationTtl: 7 * 86400 });
@@ -350,9 +356,10 @@ async function handleApi(request, env, url, ctx) {
     if (method === "GET") return json({ ok: true, log: (await env.NEXUS_KV.get("clientlog", "json")) || [] });
   }
   if (path === "/api/config" && method === "GET") return json({ ok: true, city: config().city, family: config().family, scope });
+  // Snapshot de la casa. Sin ?part: completo y compatible de siempre.
+  // ?part=core (frecuente, solo KV) y ?part=slow (cacheado) para el panel nuevo.
   if (path === "/api/home" && method === "GET") {
-    const [home, month] = await Promise.all([homeSnapshot(env), powerMonth(env).catch(() => null)]);
-    return json({ ok: true, ...home, powerMonth: month });
+    return json({ ok: true, ...(await homeSnapshot(env, url.searchParams.get("part"))) });
   }
 
   // Gasto de luz del mes: estimado del mes en curso y lecturas de la factura (kWh del mes)
@@ -464,9 +471,11 @@ async function handleApi(request, env, url, ctx) {
     }
   }
   if (path === "/api/warnings" && method === "GET") return json({ ok: true, warnings: await getWarnings(env) });
+  // Diagnóstico/exterior bajo demanda: ya no forma parte del snapshot
+  // frecuente (va en el slow cacheado); la ruta se mantiene tal cual.
   if (path === "/api/outdoor" && method === "GET") {
     const [air, aurora] = await Promise.all([getAir(env).catch(() => null), getAurora(env).catch(() => null)]);
-    return json({ ok: true, air, aurora, season: L.seasonNotices(14) });
+    return json({ ok: true, air, aurora, season: L.seasonNotices(14) }, 200, 300);
   }
 
   // Enlaces de invitado (temporales)
@@ -609,6 +618,13 @@ async function handleApi(request, env, url, ctx) {
   // mandan órdenes por aquí y el servidor se las pasa a la tablet.
   if (path === "/api/lights/history" && method === "GET") return json({ ok: true, ...(await energyHistory(env)) });
   if (path === "/api/lights" && method === "GET") {
+    // ?part=state: solo el estado guardado (on/off/conexión), sin esperar a la
+    // nube de Shelly ni al resumen de energía. Casa pinta con esto al instante
+    // y pide el completo después; la potencia/energía va diferida a ese pedido.
+    if (url.searchParams.get("part") === "state") {
+      const st = await env.NEXUS_KV.get("lights", "json");
+      return json({ ok: true, part: "state", ...(st || { bulbs: [] }), cloud: cloudReady(env) });
+    }
     const [st, energy] = await Promise.all([env.NEXUS_KV.get("lights", "json"), energySummary(env).catch(() => null)]);
     // Con la nube de Shelly, el estado se actualiza con lo que dicen los aparatos (si el guardado tiene más de 1 min)
     if (st && Array.isArray(st.bulbs) && cloudReady(env) && Date.now() - (st.at || 0) > 60000) {

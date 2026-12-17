@@ -37,9 +37,10 @@
         const pre = [];
         let seg = null, noise = 0.01;
         const process = (buf) => {
-          let sum = 0;
-          for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
-          const level = Math.sqrt(sum / buf.length);
+          // Nivel con 1 de cada 4 muestras: mismo umbral práctico, un cuarto del cálculo
+          let sum = 0, n = 0;
+          for (let i = 0; i < buf.length; i += 4) { sum += buf[i] * buf[i]; n++; }
+          const level = Math.sqrt(sum / n);
           const now = performance.now();
           const loud = level > Math.max(MIN_LEVEL, noise * NOISE_FACTOR);
           const cfg = MODES[mode];

@@ -3,7 +3,7 @@
 // titilan y alguna estrella fugaz. Lluvia y nieve según el tiempo real. Con aviso de auroras
 // (NOAA Kp alto y cielo despejado), cortinas de aurora boreal detrás de las estrellas.
 // Pensado para la tablet: lienzo de fondo a media resolución (va borroso tras el cristal),
-// 30 fotogramas por segundo y en pausa con el modo noche, la pantalla oculta o una hoja abierta.
+// 10 fotogramas por segundo (16 con lluvia/nieve) y en pausa con noche, oculto u hoja abierta.
 (function () {
   "use strict";
   const W = 1280, H = 800; // coordenadas de dibujo; los lienzos se escalan a la pantalla
@@ -65,21 +65,33 @@
     for (let i = 0; i < s.early; i++) early.push({ x: rnd(0, 800), y: rnd(0, 260), p: rnd(0, 6.28), s: rnd(.7, 1.8) });
   }
 
+  // Resplandor y rayos pre-renderizados una vez por modo/nubosidad: por frame solo se copian
+  let sunSprite = null, sunSpriteKey = "";
+  function makeSunSprite(s, dim) {
+    const key = mode + "|" + Math.round(dim * 10);
+    if (sunSprite && key === sunSpriteKey) return sunSprite;
+    sunSpriteKey = key;
+    const R = 520, c = document.createElement("canvas");
+    c.width = c.height = R; // a media resolución, como el lienzo de fondo
+    const g = c.getContext("2d"); g.scale(.5, .5); g.translate(R, R);
+    const glow = g.createRadialGradient(0, 0, 0, 0, 0, R);
+    glow.addColorStop(0, `rgba(${s.glow},${.85 * dim})`); glow.addColorStop(.25, `rgba(${s.glow},${.4 * dim})`); glow.addColorStop(1, `rgba(${s.glow},0)`);
+    g.fillStyle = glow; g.fillRect(-R, -R, R * 2, R * 2);
+    const rg = g.createRadialGradient(0, 0, 40, 0, 0, 900);
+    rg.addColorStop(0, `rgba(${s.glow},${s.ray * dim})`); rg.addColorStop(1, `rgba(${s.glow},0)`);
+    g.fillStyle = rg;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * 6.283, w = .05 + .04 * Math.sin(i * 1.7);
+      g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 900, a - w, a + w); g.closePath(); g.fill();
+    }
+    sunSprite = c;
+    return c;
+  }
   function drawDay(t) {
     const s = SKY[mode], [sx, sy] = s.sun, dim = 1 - cloudy * .6;
-    const pulse = 1 + .06 * Math.sin(t / 2200);
-    const glow = cx.createRadialGradient(sx, sy, 0, sx, sy, 520 * pulse);
-    glow.addColorStop(0, `rgba(${s.glow},${.85 * dim})`); glow.addColorStop(.25, `rgba(${s.glow},${.4 * dim})`); glow.addColorStop(1, `rgba(${s.glow},0)`);
-    cx.fillStyle = glow; cx.fillRect(0, 0, W, H);
-    // Rayos de luz que giran muy despacio
+    const pulse = 1 + .06 * Math.sin(t / 2200), R = 520 * pulse;
     cx.save(); cx.translate(sx, sy); cx.rotate(t / 26000);
-    const rg = cx.createRadialGradient(0, 0, 40, 0, 0, 900);
-    rg.addColorStop(0, `rgba(${s.glow},${s.ray * dim})`); rg.addColorStop(1, `rgba(${s.glow},0)`);
-    cx.fillStyle = rg;
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * 6.283, w = .05 + .04 * Math.sin(t / 3000 + i * 1.7);
-      cx.beginPath(); cx.moveTo(0, 0); cx.arc(0, 0, 900, a - w, a + w); cx.closePath(); cx.fill();
-    }
+    cx.drawImage(makeSunSprite(s, dim), -R, -R, R * 2, R * 2);
     cx.restore();
     for (const e of early) {
       cx.fillStyle = `rgba(255,255,255,${.15 + .45 * (.5 + .5 * Math.sin(t / (600 * e.s) + e.p))})`;
@@ -141,7 +153,7 @@
       const [r, g, bl] = b.hue, breathe = .75 + .25 * Math.sin(t / 4000 + b.ph);
       const base = (x) => b.y + Math.sin(x * b.f + t * b.sp + b.ph) * b.amp + Math.sin(x * b.f * 2.7 + t * b.sp * 1.8) * b.amp * .35;
       // Cortina: más brillante abajo (verde) y difuminada hacia arriba (rosado tenue)
-      for (let x = -20; x < W + 20; x += 16) {
+      for (let x = -20; x < W + 20; x += 24) {
         const y0 = base(x), top = y0 - b.h * (.75 + .25 * Math.sin(x / 90 + t / 3000 + b.ph));
         const ray = .55 + .45 * Math.sin(x / 23 + t / 1700 + b.ph * 3); // rayos verticales que se mueven
         const a = .26 * k * breathe * ray;
@@ -152,7 +164,7 @@
         gr.addColorStop(.8, `rgba(200,110,220,${a * .25})`);
         gr.addColorStop(1, "rgba(200,110,220,0)");
         cx.fillStyle = gr;
-        cx.fillRect(x, top, 17, y0 + 14 - top);
+        cx.fillRect(x, top, 25, y0 + 14 - top);
       }
     }
     // Resplandor verde sobre el horizonte
@@ -228,10 +240,10 @@
   }
 
   // ---------- bucle ----------
-  // Batería: la lluvia y la nieve a 20 fotogramas por segundo, las nubes y estrellas a 12
+  // Batería: la lluvia y la nieve a 16 fotogramas por segundo, las nubes y estrellas a 10
   // (se mueven lento y no se nota). K ajusta los movimientos para que la velocidad sea la misma.
   let last = 0, slow = 0, samples = 0, running = false, K = 1;
-  const stepFor = () => 1000 / (mode === "rain" || mode === "snow" ? 20 : 12);
+  const stepFor = () => 1000 / (mode === "rain" || mode === "snow" ? 16 : 10);
   function paused() {
     const b = document.body.classList;
     return document.hidden || b.contains("night") || b.contains("idle") || !!document.querySelector(".sheet-wrap, .ring, .cook");

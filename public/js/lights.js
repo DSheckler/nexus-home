@@ -492,7 +492,7 @@
     }
     N.api("/api/lights").then((r) => { energyCache = r.energy || null; redraw(); }).catch(() => {});
     const tools = h("div", { class: "sheet-tools lights-foot" },
-      window.NexusUsageChart ? h("button", { class: "btn ghost", type: "button", onclick: openUsage }, "Consumo") : null,
+      h("button", { class: "btn ghost", type: "button", onclick: openUsage }, "Consumo"),
       hasRpc() ? h("button", { class: "btn ghost", type: "button", onclick: () => openSchedules() }, "Programar") : null,
       h("button", { class: "btn ghost", type: "button", onclick: openSetup }, plugsOnly().length ? "Nombrar" : "Nombrar ampolletas"),
       window.NexusHome.openHouse ? h("button", { class: "btn ghost", type: "button", onclick: () => window.NexusHome.openHouse() }, "Ver en el plano") : null,
@@ -509,17 +509,20 @@
   }
 
   // Gráfico interactivo del consumo (por hora y por día, por equipo)
-  function openUsage() {
-    const box = N.h("div", { style: "font-size:1.7rem" });
+  async function openUsage() {
+    const box = N.h("div", { style: "font-size:1.7rem" }, N.h("p", { class: "sheet-sub" }, "Cargando el consumo…"));
     window.NexusHome.openSheet("Consumo de luces y enchufes", box,
       N.h("div", { class: "sheet-foot" }, N.h("button", { class: "btn ghost", type: "button", onclick: open }, "‹ Volver a las luces")));
-    window.NexusUsageChart.mount(box, () => N.api("/api/lights/history"));
+    try {
+      const chart = window.NexusUsageChart || await window.NexusLazy.load("usage");
+      if (box.isConnected) chart.mount(box, () => N.api("/api/lights/history"));
+    } catch (e) { box.replaceChildren(N.h("p", { class: "empty" }, e.message)); }
   }
 
   // Nombrar: cada ampolleta parpadea para saber cuál es; las del mismo lugar llevan el mismo nombre
   function openSetup() {
     const h = N.h;
-    const rooms = [...new Set(["Cocina", "Salón", "Dormitorio 1", "Dormitorio 2", "Recibidor", "Baño", "Comedor", "Pasillo", ...bulbs.map((b) => b.name).filter(Boolean)])];
+    const rooms = [...new Set(["Cocina", "Salón", "Dormitorio 1", "Dormitorio 2", "Comedor", "Pasillo", ...bulbs.map((b) => b.name).filter(Boolean)])];
     const dl = h("datalist", { id: "lightRooms" }, ...rooms.map((r) => h("option", { value: r })));
     const status = h("p", { class: "sheet-sub" }, plugsOnly().length
       ? "Toca «Parpadear» para ver cuál ampolleta es. Los enchufes apagados se prenden 2 s; los encendidos muestran cuánto consumen. Las luces con el mismo nombre se prenden juntas."
@@ -675,6 +678,7 @@
     const h = N.h, toolbar = opts && opts.toolbar;
     savePlan(plan);
     let edit = false, holding = false, tempHint = 0, stage = null, trayBox = null;
+    let stageRo = null, stageRoEl = null, lastDrawKey = null; // un solo ResizeObserver reusado
     // Ancho/alto del espacio del plano a la derecha del resumen (se mide al dibujar; de entrada, el
     // de la hoja Casa en la tablet)
     let gridAspect = 1.48;
@@ -689,7 +693,7 @@
     editBtn.addEventListener("click", () => {
       edit = !edit; note.hidden = true; namesOpen = false;
       editRooms = edit ? new Set(window.NexusPlanGeom.withDevices(plan, [...layout(plan).pos.values()]).rooms) : null;
-      draw();
+      draw(true);
     });
     const say = (msg) => { hint.textContent = msg; tempHint = Date.now() + 5000; };
     const sectorName = (k) => k === PLUGS ? "Los enchufes" : ((plan.rooms || []).find((r) => groupKey(r.name) === k) || {}).name || "Ese sector";
@@ -800,11 +804,23 @@
           if (Math.abs(a - gridAspect) / gridAspect > 0.04) { gridAspect = a; if (st.isConnected) requestAnimationFrame(() => { if (st.isConnected && !edit) draw(); }); }
         }
       };
-      if (window.ResizeObserver) new ResizeObserver(place).observe(st);
+      if (window.ResizeObserver) {
+        if (!stageRo) stageRo = new ResizeObserver(() => { if (!wrap.isConnected) { stageRo.disconnect(); stageRoEl = null; return; } if (stageRo.place) stageRo.place(); });
+        if (stageRoEl && stageRoEl !== st) stageRo.unobserve(stageRoEl);
+        stageRoEl = st; stageRo.place = place; stageRo.observe(st);
+      }
       requestAnimationFrame(place);
     }
 
-    function draw() {
+    function draw(force) {
+      // Sin cambios visibles (solo W/lastSeenAt/energía) no se rehace el SVG ni las etiquetas
+      const TK = window.NexusTablet;
+      if (TK && !force && !holding) {
+        const key = TK.planKey(bulbs, { marks: plan.marks || {}, rooms: plan.rooms || [] }, locks.openKeys(), edit, namesOpen)
+          + "|" + Math.round(gridAspect * 100);
+        if (key === lastDrawKey && stage && stage.isConnected) { paintHint(); return; }
+        lastDrawKey = key;
+      }
       const G = window.NexusPlanGeom;
       const { pos: realPos, tray } = layout(plan);
       // Las habitaciones con aparatos en baldosas iguales que llenan el espacio a la derecha del
@@ -908,7 +924,7 @@
     // las luces con nombre automático («Cocina 1») toman el nombre nuevo. Los candados siguen al nombre.
     let namesOpen = false;
     const namesBtn = h("button", { class: "btn ghost", type: "button" }, "Nombres");
-    namesBtn.addEventListener("click", () => { namesOpen = !namesOpen; draw(); });
+    namesBtn.addEventListener("click", () => { namesOpen = !namesOpen; draw(true); });
     function namesForm() {
       const rooms = (plan.rooms || []).filter((r) => !editRooms || editRooms.has(r));
       const others = (plan.rooms || []).filter((r) => !rooms.includes(r)).map((r) => fold(r.name));
@@ -1071,7 +1087,7 @@
     }
 
     // No se redibuja mientras el dedo mantiene presionado (se perdería el progreso)
-    listeners.push(() => { if (!wrap.isConnected) return false; if (!edit && !holding) draw(); });
+    listeners.push(() => { if (!wrap.isConnected) { if (stageRo) { stageRo.disconnect(); stageRoEl = null; } return false; } if (!edit && !holding) draw(); });
     draw();
     watchLock(wrap, () => { if (!edit && !holding) draw(); });
     // Con el plano abierto el estado se consulta cada 5 s: una luz que vuelve a la red pasa sola a verde
@@ -1084,11 +1100,14 @@
     if (!bridge()) return;
     // Primera búsqueda al abrir y estado real cada minuto; búsqueda completa cada 30 min
     setTimeout(() => { (bulbs.length ? poll() : scan()).catch(() => {}); }, 8000);
-    pollTimer = setInterval(() => { poll().catch(() => {}); }, 30 * 1000);
-    setInterval(() => { scan().catch(() => {}); loadPlan(); }, 30 * 60 * 1000);
-    loadPlan();
+    // En fondo cada 60 s (con Casa/Luces abierta, 5 s); oculto no se consulta y al volver, al momento
+    pollTimer = setInterval(() => { if (!document.hidden) poll().catch(() => {}); }, 60 * 1000);
+    if (document.addEventListener) document.addEventListener("visibilitychange", () => { if (!document.hidden) poll().catch(() => {}); });
+    setInterval(() => { if (!document.hidden) { scan().catch(() => {}); loadPlan(); } }, 30 * 60 * 1000);
+    // El plano guardado ya está en caché local: revalidar en reposo, sin bloquear el arranque
+    if (window.NexusLazy) window.NexusLazy.idle(loadPlan); else setTimeout(loadPlan, 1500);
   }
   function loadPlan() { N.api("/api/floorplan").then((r) => { if (r && r.plan) { savePlan(r.plan); changed(); } }).catch(() => {}); }
 
-  window.NexusLights = { init, planView, retry, roomsAdapter, lockAll, locks, renumber, roomOf, done, scan, apply, poll, open, fromVoice, fromPhone, groups, onCount, watts, loadSchedules, schedules: () => schedList.slice(), plugs: plugsOnly, list: () => bulbs.slice(), available: () => !!bridge() };
+  window.NexusLights = { init, planView, retry, roomsAdapter, lockAll, locks, renumber, roomOf, done, scan, apply, poll, open, openUsage, openSchedules, openSetup, cachedPlan: () => plan, fromVoice, fromPhone, groups, onCount, watts, loadSchedules, schedules: () => schedList.slice(), plugs: plugsOnly, list: () => bulbs.slice(), available: () => !!bridge() };
 })();

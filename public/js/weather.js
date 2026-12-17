@@ -23,7 +23,7 @@
     close();
     const h = N.h;
     sheet = h("div", { class: "sheet-wrap", onclick: (e) => { if (e.target === sheet) close(); } },
-      h("div", { class: "sheet wide wx-sheet" }, h("p", { class: "sheet-sub" }, "Cargando el tiempo…")));
+      h("div", { class: "sheet wide wx-sheet", role: "dialog", "aria-modal": "true", "aria-label": "El tiempo", tabindex: "-1" }, h("p", { class: "sheet-sub" }, "Cargando el tiempo…")));
     document.body.append(sheet);
     try { await load(); } catch { sheet.firstChild.replaceChildren(h("p", { class: "empty" }, "No pude cargar el pronóstico.")); return; }
     if (sheet) render(dayIndex);
@@ -89,7 +89,7 @@
       h("header", { class: "sheet-head" },
         h("h2", {}, today ? `El tiempo en ${detail.location}` : `${DAYNAMES[day.d] || day.d} en ${detail.location}`),
         h("button", { class: "btn ghost", type: "button", onclick: close }, "Cerrar")),
-      h("div", { class: "wx-chips" }, ...chips),
+      h("div", { class: "wx-chips", role: "group", "aria-label": "Día del pronóstico" }, ...chips),
       h("div", { class: "wx-hero" },
         h("span", { class: "wx-big-i", html: N.ICON[today ? n.code : day.code] || N.ICON.cloudy }),
         h("div", { class: "wx-big" }, ...big),
@@ -102,6 +102,8 @@
   function init(ctx) {
     N = ctx;
     const panel = document.getElementById("weather");
+    if (panel.dataset.bound) return; // ya enlazado por app.js (carga diferida)
+    panel.dataset.bound = "1";
     panel.setAttribute("role", "button");
     panel.setAttribute("tabindex", "0");
     panel.setAttribute("aria-label", "Ver el pronóstico detallado");

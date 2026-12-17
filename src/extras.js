@@ -10,6 +10,7 @@ import { listDeviceConfig, controlDevice } from "./devices.js";
 import * as L from "./life.js";
 import { getAir, getAurora } from "./outdoor.js";
 import { addUsage } from "./usage.js";
+import { createCoalescer } from "./cache.js";
 
 // Lo nuevo de la casa para los resúmenes hablados: plantas, colegio, menú, festivos, polen y auroras
 async function lifeLines(env, { when }) {
@@ -79,10 +80,21 @@ export const contractFor = (key) => {
   return list.filter((c) => c.from <= key).pop() || { ore: 0, name: "Sin contrato configurado", hourly: true };
 };
 
+const powerCoalescer = createCoalescer();
 export async function getPower() {
-  const now = new Date();
-  const key = fKey.format(now);
+  const key = fKey.format(new Date());
   if (powerCache.data && powerCache.key === key && Date.now() - powerCache.at < 15 * 60 * 1000) return powerCache.data;
+  try {
+    return await powerCoalescer.run(key, () => loadPower(key));
+  } catch (e) {
+    // Stale solo del mismo día: el precio de ayer no sirve para hoy.
+    if (powerCache.data && powerCache.key === key) return powerCache.data;
+    throw e;
+  }
+}
+
+async function loadPower(key) {
+  const now = new Date();
   const today = await pricesFor(key);
   if (!today) throw new Error("Precio de la luz no disponible");
   const tomorrowKey = new Date(new Date(key + "T12:00:00Z").getTime() + 86400000).toISOString().slice(0, 10);
@@ -175,8 +187,26 @@ async function warnSpanish(env, id, src) {
 // Avisos amarillos, naranjas o rojos que cubren la casa (ahora o en las próximas 48 h).
 // Los "mensajes" informativos (p. ej. riesgo de falta de agua durante meses) no se muestran.
 // WARN_TEST_POINT ("lat,lon", solo en pruebas locales) mira otro punto para ver un aviso real.
+const warnCoalescer = createCoalescer();
+const WARN_STALE_MS = 6 * 60 * 60 * 1000;
 export async function getWarnings(env) {
-  if (warnCache.data && Date.now() - warnCache.at < 10 * 60 * 1000) return warnCache.data;
+  if (warnCache.data && Date.now() - warnCache.at < 10 * 60 * 1000) return liveWarnings(warnCache.data);
+  try {
+    return await warnCoalescer.run("warnings", () => loadWarnings(env));
+  } catch (e) {
+    // SMHI caído: el último aviso conocido (si no venció) vale más que un hueco.
+    if (warnCache.data && Date.now() - warnCache.at < WARN_STALE_MS) return liveWarnings(warnCache.data);
+    throw e;
+  }
+}
+
+// Un aviso ya vencido no se muestra aunque venga de la caché.
+function liveWarnings(list) {
+  const now = Date.now();
+  return list.filter((w) => !w.end || Date.parse(w.end) >= now);
+}
+
+async function loadWarnings(env) {
   const r = await fetch("https://opendata-download-warnings.smhi.se/ibww/api/version/1/warning.json");
   if (!r.ok) throw new Error("SMHI no responde");
   const all = await r.json();
@@ -277,19 +307,26 @@ function recommendations(w, detail, power) {
   return out;
 }
 
-// Resumen compacto para el asistente
-export async function householdContext(env) {
+// Resumen compacto para el asistente. `parts` (Set o null = todo) limita qué
+// se lee según la intención: una pregunta de clima no necesita notas ni
+// temporizadores, y cada carácter mandado al modelo gasta cuota.
+export async function householdContext(env, parts = null) {
+  const want = (k) => !parts || parts.has(k);
   const safe = (p) => p.catch(() => null);
   const [timers, pickups, notes, power, warnings] = await Promise.all([
-    safe(listTimers(env)), safe(nextPickups(env)), safe(listNotes(env)), safe(getPower()), safe(getWarnings(env)),
+    want("timers") ? safe(listTimers(env)) : null,
+    want("garbage") ? safe(nextPickups(env)) : null,
+    want("notes") ? safe(listNotes(env)) : null,
+    want("power") ? safe(getPower()) : null,
+    want("warnings") ? safe(getWarnings(env)) : null,
   ]);
-  return {
-    temporizadores: timers && timers.map((t) => ({ id: t.id, nombre: t.label, quedan_seg: Math.max(0, Math.round((t.endsAt - Date.now()) / 1000)) })),
-    recogida_basura: pickups,
-    notas: notes && notes.map((n) => ({ id: n.id, para: n.to, texto: n.text })),
-    luz_kr_kwh: power && { spot_ahora: power.now, precio_real_ahora: power.real.now, mas_barata_resto_del_dia: power.cheapestRest, media_hoy_real: power.real.avg, contrato: power.contract },
-    avisos_smhi: warnings,
-  };
+  const out = {};
+  if (want("timers")) out.temporizadores = timers && timers.map((t) => ({ id: t.id, nombre: t.label, quedan_seg: Math.max(0, Math.round((t.endsAt - Date.now()) / 1000)) }));
+  if (want("garbage")) out.recogida_basura = pickups;
+  if (want("notes")) out.notas = notes && notes.map((n) => ({ id: n.id, para: n.to, texto: n.text }));
+  if (want("power")) out.luz_kr_kwh = power && { spot_ahora: power.now, precio_real_ahora: power.real.now, mas_barata_resto_del_dia: power.cheapestRest, media_hoy_real: power.real.avg, contrato: power.contract };
+  if (want("warnings")) out.avisos_smhi = warnings;
+  return out;
 }
 
 
@@ -464,3 +501,10 @@ export async function runRoutine(env, name) {
   }
   throw new Error("Rutina desconocida");
 }
+
+// Solo para tests: forzar vencimiento de las cachés sin esperar.
+export const _test = {
+  reset() { powerCache = { at: 0, key: "", data: null }; warnCache = { at: 0, data: null }; },
+  expirePower() { powerCache.at -= 16 * 60 * 1000; },
+  expireWarnings() { warnCache.at -= 11 * 60 * 1000; },
+};

@@ -12,6 +12,7 @@
 import { config } from "./config.js";
 import { pricesFor, hourly, contractFor, VAT } from "./extras.js";
 import { energySummary } from "./lightenergy.js";
+import { createCoalescer, powerMonthCacheKey, invalidatePowerMonth } from "./cache.js";
 
 const TZ = "Europe/Stockholm";
 const fKey = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: TZ });
@@ -62,14 +63,14 @@ export async function saveReading(env, { month, kwh }) {
   list.push({ month, kwh: round(n, 1), at: Date.now() });
   list.sort((a, b) => (a.month < b.month ? -1 : 1));
   await env.NEXUS_KV.put(READINGS, JSON.stringify(list.slice(-36)));
-  cache.clear();
+  await invalidatePowerMonth(env, monthOf(fKey.format(new Date())));
   return list.slice(-36);
 }
 
 export async function deleteReading(env, month) {
   const list = (await listReadings(env)).filter((r) => r.month !== month);
   await env.NEXUS_KV.put(READINGS, JSON.stringify(list));
-  cache.clear();
+  await invalidatePowerMonth(env, monthOf(fKey.format(new Date())));
   return list;
 }
 
@@ -106,7 +107,7 @@ export async function saveAppliances(env, items) {
   }).filter((a) => a.name && kwhDay(a) > 0);
   const v = { items: clean, at: Date.now() };
   await env.NEXUS_KV.put(APPL, JSON.stringify(v));
-  cache.clear();
+  await invalidatePowerMonth(env, monthOf(fKey.format(new Date())));
   return v;
 }
 
@@ -190,7 +191,6 @@ async function monthCost(env, month, perDay, forced = null) {
   };
 }
 
-const cache = new Map(); // isolate: el resumen vale 20 min
 
 // Spot medio de un mes completo (kr/kWh sin IVA): para explicar por qué sube o baja la factura
 async function monthSpot(env, month) {
@@ -223,11 +223,50 @@ async function withCompare(env, month, perDay, result) {
   return result;
 }
 
-// Resumen para el panel y la voz: mes en curso (estimado) y meses anotados (calculados)
+// Resumen para el panel y la voz: mes en curso (estimado) y meses anotados (calculados).
+//
+// Es el cálculo pesado del arranque (precios de todo el mes, meses pasados,
+// comparación de contrato), así que vive en KV: fresco 2 h, stale hasta 6 h
+// si el recálculo falla. Se invalida al anotar/borrar una lectura y al
+// cambiar los equipos; la energía medida por los Shelly solo lo marca
+// `dirty` (ver cache.js): la consulta directa recalcula, el snapshot
+// frecuente sigue sirviendo el dato guardado.
+export const POWER_MONTH_FRESH_MS = 2 * 60 * 60 * 1000;
+const POWER_MONTH_KV_TTL_SEC = 6 * 3600;
+const powerMonthCoalescer = createCoalescer();
+
+async function readPowerMonthCache(env, month) {
+  const entry = await env.NEXUS_KV.get(powerMonthCacheKey(month), "json").catch(() => null);
+  return entry && entry.data && entry.data.current && typeof entry.at === "number" ? entry : null;
+}
+
 export async function powerMonth(env) {
   const month = monthOf(fKey.format(new Date()));
-  const hit = cache.get(month);
-  if (hit && Date.now() - hit.at < 20 * 60 * 1000) return hit.data;
+  const entry = await readPowerMonthCache(env, month);
+  if (entry && !entry.dirty && Date.now() - entry.at < POWER_MONTH_FRESH_MS) return entry.data;
+  try {
+    return await powerMonthCoalescer.run(month, async () => {
+      const data = await computePowerMonth(env, month);
+      await env.NEXUS_KV.put(powerMonthCacheKey(month), JSON.stringify({ at: Date.now(), data }), { expirationTtl: POWER_MONTH_KV_TTL_SEC }).catch(() => {});
+      return data;
+    });
+  } catch (e) {
+    if (entry) return entry.data; // stale: mejor la estimación de hace unas horas que un hueco
+    throw e;
+  }
+}
+
+// Para el snapshot frecuente (/api/home): nunca recalcula por `dirty` ni
+// dentro de la ventana fresca; solo si no hay nada guardado o el dato ya
+// pasó la ventana fresca (como mucho un recálculo cada 2 h por esta vía).
+export async function powerMonthCached(env) {
+  const month = monthOf(fKey.format(new Date()));
+  const entry = await readPowerMonthCache(env, month);
+  if (entry && Date.now() - entry.at < POWER_MONTH_FRESH_MS) return entry.data;
+  return powerMonth(env).catch(() => (entry ? entry.data : null));
+}
+
+async function computePowerMonth(env, month) {
   const readings = await listReadings(env);
   const inv = await getAppliances(env);
   const meas = await shellyMeasured(env, month);
@@ -258,9 +297,7 @@ export async function powerMonth(env) {
     const last = readings.find((r) => r.month === prevMonth(month));
     if (last) current.billPerDay = round(last.kwh / daysIn(last.month), 1);
   }
-  const data = { current, past, readings: readings.map((r) => r.month) };
-  cache.set(month, { at: Date.now(), data });
-  return data;
+  return { current, past, readings: readings.map((r) => r.month) };
 }
 
 // Frase para la voz
